@@ -3,7 +3,7 @@
 <p align="center">One iPhone remote for the amplifier, the speakers and the music.</p>
 
 <p align="center">
-  <img src="docs/images/zones.png" width="250" alt="Zones tab with All On and All Off, two amplifier zones and four speaker buttons">
+  <img src="docs/images/zones.png" width="250" alt="Zones tab with two amplifier zones and four speaker buttons">
   <img src="docs/images/music.png" width="250" alt="Music tab with artwork, playback controls, seek bar and presets">
   <img src="docs/images/dark.png" width="250" alt="Zones tab in dark mode">
 </p>

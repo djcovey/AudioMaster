@@ -23,7 +23,7 @@ public enum DeviceHealth: Equatable, Sendable {
 
 /// The cards on the Zones tab, in their starting order.
 public enum HomeCard: String, CaseIterable, Identifiable, Sendable {
-    case power, zone1, zone2, speakers
+    case zone1, zone2, speakers
     public var id: String { rawValue }
 }
 
@@ -277,15 +277,33 @@ public final class AudioModel {
     }
 
     public func setPower(_ on: Bool, in zone: AmpZone) async {
+        guard !isBusy else { return }
+        message = nil
+        await switchPower(on, in: zone)
+    }
+
+    private func switchPower(_ on: Bool, in zone: AmpZone, thenPlay source: AmpSource? = nil) async {
         guard let amplifier, !isBusy else { return }
         isBusy = true
         volumeTarget[zone] = nil
-        message = nil
         await act(.denon) {
             try await amplifier.setPower(on, in: zone)
             if on, zone == .two { try await lowerToMaximum(zone, amplifier) }
+            if let source, try await amplifier.status(zone).source != source { try await amplifier.setSource(source, in: zone) }
         }
         isBusy = false
+    }
+
+    /// Starting music turns Zone 2 on and sets it to the WiiM, so the music can be heard. If Zone 2 is already on,
+    /// someone may be listening to something else, so it's left alone. The same goes if Zone 1 already has the music.
+    private func wakeZone2() async {
+        guard let amplifier else { return }
+        // Another power change may be under way. Give it time to finish.
+        for _ in 1...40 where isBusy { try? await Task.sleep(for: .milliseconds(250)) }
+        // Asked fresh, because what's on screen can be a few seconds old.
+        if let now = try? await amplifier.status(.two), now.isOn { return }
+        if let tv = try? await amplifier.status(.one), tv.isOn, tv.source == .cblSat { return }
+        await switchPower(true, in: .two, thenPlay: .cblSat)
     }
 
     private func lowerToMaximum(_ zone: AmpZone, _ amplifier: any Amplifier) async throws {
@@ -314,7 +332,18 @@ public final class AudioModel {
         await act(.audioflow) { _ = try await speakers.setZone(id, on: on) }
     }
 
+    /// Play and presets also turn Zone 2 on. Each happens even if the other fails.
     public func music(_ command: StreamerCommand) async {
+        switch command {
+        case .resume, .preset:
+            async let zone: Void = wakeZone2()
+            async let sent: Void = send(command)
+            _ = await (zone, sent)
+        default: await send(command)
+        }
+    }
+
+    private func send(_ command: StreamerCommand) async {
         guard let streamer else { return }
         await act(.wiim) {
             try await streamer.send(command)
@@ -366,9 +395,11 @@ public final class AudioModel {
         isFindingMusic = true
         defer { isFindingMusic = false }
         message = nil
+        async let zone: Void = wakeZone2()
         do {
             if try await start(song, finder) { songs = [] } else { message = "The WiiM couldn't play “\(song.title)”. Try another version." }
         } catch { message = error.localizedDescription }
+        await zone
     }
 
     /// Plays a mix of songs like this one.
@@ -377,11 +408,13 @@ public final class AudioModel {
         isFindingMusic = true
         defer { isFindingMusic = false }
         message = nil
+        async let zone: Void = wakeZone2()
         await act(.wiim) {
             try await streamer.play(playlist: "RDAMVM\(song.id)", name: "Like \(song.title)")
             try await waitUntilPlaying(streamer) { true }
             songs = []
         }
+        await zone
     }
 
     public func clearSongs() { songs = [] }
@@ -445,31 +478,6 @@ public final class AudioModel {
             bump(.denon)
             volumeTask[zone] = nil
             await refreshAmp()
-        }
-    }
-
-    // MARK: All on / all off
-
-    /// Turns Zone 2 on, which also wakes the amp. Zone 1, inputs, speakers and music are left as they were.
-    public func allOn() async { await setPower(true, in: .two) }
-
-    /// Pauses the music and turns Zone 2 off. Each happens even if the other fails. Zone 1's power and the speakers are left alone.
-    public func allOff() async {
-        guard !isBusy else { return }
-        async let off: Void = setPower(false, in: .two)
-        async let pause: Void = pauseMusic()
-        _ = await (off, pause)
-    }
-
-    private func pauseMusic() async {
-        guard let streamer else { return }
-        await act(.wiim) {
-            switch try await streamer.nowPlaying().playback {
-            case .playing, .loading:
-                try await streamer.send(.pause)
-                try await Task.sleep(for: .milliseconds(400))
-            case .paused, .stopped: break
-            }
         }
     }
 }

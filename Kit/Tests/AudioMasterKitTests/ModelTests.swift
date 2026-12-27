@@ -79,30 +79,89 @@ actor MemoryStreamer: Streamer {
             == [.denon: "192.168.3.154", .audioflow: "192.168.3.149", .wiim: "192.168.3.200"])
     }
 
-    @Test func allOnSwitchesZone2AndAllOffAlsoPauses() async {
-        let m = make(amp: .init(isOn: false, volume: 40, source: .aux1), on: [1, 3], playing: .playing)
+    @Test func eachZoneSwitchesOnItsOwn() async {
+        let m = make(amp: .init(volume: 40, source: .aux1), playing: .playing)
         await m.refresh()
-        await m.allOn()
-        #expect(m.amp[.two] == ZoneState(isOn: true, volume: 40, source: .aux1))
-        await m.allOff()
+        await m.setPower(true, in: .two)
+        #expect(m.amp[.two]?.isOn == true && m.amp[.one]?.isOn == false)
+        await m.setPower(false, in: .two)
         #expect(m.amp[.two] == ZoneState(isOn: false, volume: 40, source: .aux1))
-        #expect(m.zones.filter(\.isOn).map(\.id) == [1, 3] && m.music?.playback == .paused)
-        #expect(await log.items.sorted() == ["music pause", "two power false", "two power true"])
-        #expect(await log.items.first == "two power true")
-        #expect(m.message == nil && !m.isBusy)
+        #expect(await log.items == ["two power true", "two power false"])
+        #expect(m.music?.playback == .playing && m.message == nil && !m.isBusy)
     }
 
-    @Test func allOffStillPausesWhenTheAmpFails() async {
-        let m = make(playing: .playing, ampBroken: true)
-        await m.allOff()
-        #expect(await log.items == ["music pause"])
-        #expect(m.message == "Denon: Can't be reached on the network" && !m.isBusy)
+    @Test func playTurnsZone2OnOnlyWhenItIsOff() async {
+        let m = make(amp: .init(volume: 85, source: .cblSat))
+        await m.music(.resume)
+        #expect(await log.items.sorted() == ["music resume", "two power true", "two vol 60"])
+        #expect(m.amp[.two]?.isOn == true && m.amp[.one]?.isOn == false && m.music?.playback == .playing)
+        for c in [StreamerCommand.pause, .next, .previous, .seek(5)] { await m.music(c) }
+        #expect(await log.items.filter { $0.hasPrefix("two") }.count == 2)
+
+        // Already on and louder than the maximum, set from the amp's own remote: left alone.
+        let other = Log()
+        let n = AudioModel(amplifier: MemoryAmp(other, [.one: .init(), .two: .init(isOn: true, volume: 75)], broken: false),
+                           speakers: MemorySwitch(other, [], broken: false), streamer: MemoryStreamer(other, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        await n.music(.resume)
+        #expect(await other.items == ["music resume"])
     }
 
-    @Test func allOffDoesNotResumeOrTouchPausedMusic() async {
-        let m = make(amp: .init(isOn: true), playing: .paused)
-        await m.allOff()
-        #expect(await log.items == ["two power false"])
+    @Test func playSetsZone2ToTheWiiMAfterLoweringIt() async {
+        for old in [AmpSource.game, .followZone1] {
+            let log = Log()
+            let m = AudioModel(amplifier: MemoryAmp(log, [.one: .init(isOn: true, source: .tv), .two: .init(volume: 85, source: old)], broken: false),
+                               speakers: MemorySwitch(log, [], broken: false), streamer: MemoryStreamer(log, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            await m.music(.resume)
+            #expect(await log.items.filter { $0 != "music resume" } == ["two power true", "two vol 60", "two source SAT/CBL"])
+            #expect(m.playsWiiM(.two) && !m.playsWiiM(.one) && m.message == nil)
+        }
+    }
+
+    @Test func playLeavesZone2AloneWhenItIsOnOrZone1HasTheMusic() async {
+        // On with something else.
+        let m = make(amp: .init(isOn: true, volume: 40, source: .game))
+        await m.music(.resume)
+        await m.refresh()
+        #expect(m.amp[.two] == ZoneState(isOn: true, volume: 40, source: .game))
+        // Off, but the TV Zone is already playing the WiiM.
+        let n = make(amp: .init(volume: 40, source: .game), tv: .init(isOn: true, volume: 48, source: .cblSat))
+        await n.music(.resume)
+        await n.refresh()
+        #expect(n.amp[.two]?.isOn == false)
+        #expect(await log.items == ["music resume", "music resume"])
+        // Set to the WiiM but switched off, so it can't be heard there.
+        let o = make(tv: .init(isOn: false, volume: 48, source: .cblSat))
+        await o.music(.resume)
+        #expect(o.playsWiiM(.two) && o.amp[.one]?.isOn == false)
+    }
+
+    @Test func switchingAZoneOnByHandKeepsItsSource() async {
+        let m = make()
+        await m.setPower(true, in: .two)
+        #expect(await log.items == ["two power true"])
+    }
+
+    @Test func otherControlsNeverTurnZone2On() async {
+        let m = make(playing: .playing)
+        for c in [StreamerCommand.pause, .next, .previous, .seek(5), .mode(PlayMode(shuffle: true))] { await m.music(c) }
+        #expect(await log.items.allSatisfy { $0.hasPrefix("music") })
+        await m.music(.preset(1))
+        #expect(await log.items.contains("two power true"))
+    }
+
+    @Test func musicStillPlaysWhenTheAmpFails() async {
+        let m = make(ampBroken: true)
+        await m.music(.resume)
+        #expect(await log.items == ["music resume"])
+        #expect(m.music?.playback == .playing && m.message == "Denon: Can't be reached on the network" && !m.isBusy)
+    }
+
+    @Test func playDuringAnotherPowerChangeStillTurnsZone2On() async {
+        let m = make()
+        async let tv: Void = m.setPower(true, in: .one)
+        async let play: Void = m.music(.resume)
+        _ = await (tv, play)
+        #expect(m.amp[.one]?.isOn == true && m.amp[.two]?.isOn == true && !m.isBusy)
     }
 
     @Test func shuffleAndRepeat() async {
@@ -175,7 +234,7 @@ actor MemoryStreamer: Streamer {
         await m.find("numb")
         #expect(await log.items.isEmpty && m.songs.count == 4 && m.message == nil && !m.isFindingMusic)
         await m.play(m.songs[2])
-        #expect(await log.items == ["list TLc"])
+        #expect(await log.items.sorted() == ["list TLc", "two power true", "two source SAT/CBL"])
         #expect(m.songs.isEmpty && m.music?.playback == .playing && m.message == nil)
     }
 
@@ -184,7 +243,7 @@ actor MemoryStreamer: Streamer {
         await m.find("numb")
         await m.play(m.songs[0])
         #expect(m.songs.count == 4 && m.message?.contains("couldn't play") == true)
-        #expect(await log.items == ["list TLa"])
+        #expect(await log.items.filter { $0.hasPrefix("list") } == ["list TLa"])
         await m.playSimilar(to: m.songs[1])
         #expect(await log.items.last == "list RDAMVMb")
         #expect(m.songs.isEmpty && m.message == nil)
@@ -215,20 +274,21 @@ actor MemoryStreamer: Streamer {
         let d = UserDefaults(suiteName: UUID().uuidString)!
         let m = AudioModel(defaults: d)
         #expect(m.name(.one) == "TV Zone" && m.name(.two) == "Ceiling Zone")
-        #expect(m.cardOrder == [.power, .zone1, .zone2, .speakers])
+        #expect(m.cardOrder == [.zone1, .zone2, .speakers])
         m.ampZoneNames[.two] = "Patio"
         m.ampZoneNames[.one] = "  "
-        m.cardOrder = [.zone2, .power, .speakers, .zone1]
+        m.cardOrder = [.zone2, .speakers, .zone1]
         let again = AudioModel(defaults: d)
         #expect(again.name(.one) == "TV Zone" && again.name(.two) == "Patio")
-        #expect(again.cardOrder == [.zone2, .power, .speakers, .zone1])
-        d.set(["speakers", "bogus", "speakers"], forKey: "cardOrder")
-        #expect(AudioModel(defaults: d).cardOrder == [.speakers, .power, .zone1, .zone2])
+        #expect(again.cardOrder == [.zone2, .speakers, .zone1])
+        // "power" was the All On and All Off card, saved by earlier versions.
+        d.set(["speakers", "power", "bogus", "speakers"], forKey: "cardOrder")
+        #expect(AudioModel(defaults: d).cardOrder == [.speakers, .zone1, .zone2])
     }
 
-    @Test func allOnReportsAnUnreachableAmp() async {
+    @Test func powerReportsAnUnreachableAmp() async {
         let m = make(ampBroken: true)
-        await m.allOn()
+        await m.setPower(true, in: .two)
         #expect(m.message == "Denon: Can't be reached on the network")
         #expect(await log.items.isEmpty && !m.isBusy)
     }
@@ -243,10 +303,10 @@ actor MemoryStreamer: Streamer {
         #expect(await log.items == ["two vol 50"])
     }
 
-    @Test func allOnLowersVolumeAboveMaximum() async {
+    @Test func turningOnLowersVolumeAboveMaximum() async {
         let m = make(amp: .init(volume: 85))
         await m.refresh()
-        await m.allOn()
+        await m.setPower(true, in: .two)
         #expect(m.amp[.two]?.volume == 60)
     }
 
@@ -257,7 +317,7 @@ actor MemoryStreamer: Streamer {
         await m.setPower(true, in: .one)
         await m.setSource(.cblSat, in: .one)
         #expect(m.playsWiiM(.one) && !m.playsWiiM(.two))
-        await m.allOn()
+        await m.setPower(true, in: .two)
         #expect(m.playsWiiM(.one) && m.playsWiiM(.two))
         await m.setPower(false, in: .one)
         #expect(!m.playsWiiM(.one) && m.playsWiiM(.two))

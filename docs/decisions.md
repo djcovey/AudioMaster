@@ -28,11 +28,18 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 
 **Each zone is switched separately.** The Denon also has a command that switches the whole amplifier. The app never sends it, because it would affect a zone someone else is using.
 
-**All On and All Off leave Zone 1's power alone.** Zone 1 is the TV. All On turns on Zone 2, and All Off turns off Zone 2 and pauses the music. The speaker switch and WiiM stay powered.
+**Each zone has its own power switch.** Earlier versions had All On and All Off buttons, which only switched Zone 2 because Zone 1 is the TV. A switch on each zone replaced them.
+
+**Starting music turns on Zone 2 and sets it to CBL/SAT**, the WiiM's input. Play, presets and searched songs all do this, so the music can be heard. There are limits:
+
+- If Zone 2 is already on, nothing about it changes, because someone may be listening to another source.
+- If Zone 1 is already playing the WiiM, Zone 2 stays off.
+- Zone 1 is never turned on this way.
+- If Zone 2 was set to follow Zone 1, it changes to CBL/SAT. Changing the TV's source then doesn't cut off the music.
 
 **There is a fixed list of allowed commands.** The final text of every command is checked just before it is sent (`DenonAllowlist`), so a bug elsewhere can't send something unexpected.
 
-**Volume has a maximum for each zone.** The defaults are 70 for Zone 1 and 60 for Zone 2. All On also lowers Zone 2 if it was left louder.
+**Volume has a maximum for each zone.** The defaults are 70 for Zone 1 and 60 for Zone 2. Turning Zone 2 on also lowers it if it was left louder.
 
 **One connection stays open.** The amplifier accepts very few at once. The app closes its connection in the background so other apps can connect.
 
@@ -40,7 +47,7 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 
 | Finding | What the app does |
 | --- | --- |
-| It ignores some commands for a few seconds after waking. | Checks source changes and All On's volume limit, and tries again if needed. |
+| It ignores some commands for a few seconds after waking. | Checks source changes and Zone 2's volume limit, and tries again if needed. |
 | Denon asks for a one-second gap after a power command. | Waits before sending the next command. |
 | Zone 2 ignored TV Audio in both attempts. | Doesn't offer it for Zone 2. |
 | Zone 2 ignored Blu-ray and Game in the one attempt made. | Still offers them, and says so if the change fails. |
@@ -97,7 +104,7 @@ This took the most experimenting. The WiiM has an undocumented queue service (`P
 
 - **Music has its own tab**, which keeps the zone controls on one screen.
 - **Zone cards are compact**, with the source beside the name, so everything fits without scrolling.
-- **Zone 2 has no power switch**, because All On and All Off already do that job.
+- **The app opens on Music**, including when you come back to it, because starting music is the usual first step.
 - **Matches close on an outside tap**, and that tap still works the button underneath.
 - **The seek bar sends one command on release**, not a stream of them while dragging.
 
@@ -110,12 +117,11 @@ These have automated tests only against pretend devices:
 - Zone 1 controls
 - presets, shuffle and repeat
 - seeking
-- the current All On and All Off
+- Play turning on Zone 2 and setting its source
 
 Voice search can't be tested in the simulator, so it needs checking on an iPhone.
 
 ## Ideas not built
 
 - Volume controls on the Music tab
-- All On also resuming the music
 - Keeping the Google key in the iPhone's Keychain
