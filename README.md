@@ -23,6 +23,7 @@ These are the only models it has been used with.
 - **[Using the app](docs/using-the-app.md)**: what each screen and button does
 - **[Setting up](docs/setup.md)**: install it on your iPhone, connect your devices and turn on music search
 - **[How it works](docs/how-it-works.md)**: code layout, device connections and tests
+- **[Decisions and findings](docs/decisions.md)**: why it works this way, and what was learned from the real equipment
 
 ## Good to know
 

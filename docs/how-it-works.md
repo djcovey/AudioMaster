@@ -2,6 +2,8 @@
 
 AudioMaster is a SwiftUI app with no third-party libraries. The screens are in `App`, and everything that talks to a device is in a local Swift package, `Kit`.
 
+For the reasons behind the design, see [Decisions and findings](decisions.md).
+
 ```mermaid
 flowchart LR
     UI["Screens (App)"] --> Model["AudioModel (Kit)"]
