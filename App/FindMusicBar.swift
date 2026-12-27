@@ -4,6 +4,7 @@ import SwiftUI
 /// Type or say what to play. With a search key the matches are listed to choose from; without one, WiiM Home opens with the words copied.
 struct FindMusicBar: View {
     let model: AudioModel
+    var isTyping: FocusState<Bool>.Binding
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
     @State private var voice = VoiceSearch()
@@ -20,6 +21,7 @@ struct FindMusicBar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     TextField("Song, artist or playlist", text: $query)
+                        .focused(isTyping)
                         .submitLabel(.search)
                         .autocorrectionDisabled()
                         .onSubmit { search(query) }

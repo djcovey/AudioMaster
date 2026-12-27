@@ -78,6 +78,8 @@ Tap the **radio waves** beside a match to play a mix of similar songs instead.
 
 To close the list, tap anywhere outside it.
 
+To leave the search box without searching, tap anywhere else or scroll. What you typed stays there.
+
 A chosen song **replaces the WiiM's queue**. When it ends, the music stops unless repeat is on.
 
 Search needs a [free Google key](setup.md#turn-on-music-search). Without one, the app copies your words and opens WiiM Home so you can paste them into its search.

@@ -214,6 +214,46 @@ final class RemoteUITests: XCTestCase {
         XCTAssertEqual(after.filter { $0.hasPrefix("queue") }, ["queue TLvid2", "queue RDAMVMvid0"])
     }
 
+    /// Also runs late, because it changes what the pretend WiiM is doing.
+    func testZLeaveSearchBox() async throws {
+        continueAfterFailure = false
+        let host = ProcessInfo.processInfo.environment["FAKE_HOST"] ?? "127.0.0.1"
+        let app = XCUIApplication()
+        app.launchArguments = ["-address.denon", "\(host):9023", "-address.audioflow", "\(host):9080", "-address.wiim", "\(host):9443",
+                               "-wiimQueuePort", "9444", "-pretendYouTube", "http://\(host):9445", "-youtubeKey", "test"]
+        app.launch()
+        app.tabBars.buttons["Music"].tap()
+        let title = app.staticTexts["trackTitle"], field = app.textFields["Song, artist or playlist"]
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 10))
+        let before = try await commands().filter { $0.hasPrefix("search") }.count
+
+        field.tap()
+        wait(field, "hasKeyboardFocus == true")
+        field.typeText("numb")
+        // A second tap in the box keeps it active.
+        field.tap()
+        XCTAssertEqual(field.value(forKey: "hasKeyboardFocus") as? Bool, true)
+        title.tap()
+        wait(field, "hasKeyboardFocus == false")
+        XCTAssertEqual(field.value as? String, "numb", "What was typed is kept")
+
+        // Empty background beside the artwork.
+        field.tap()
+        wait(field, "hasKeyboardFocus == true")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.06, dy: 0.3)).tap()
+        wait(field, "hasKeyboardFocus == false")
+
+        // Scrolling.
+        field.tap()
+        wait(field, "hasKeyboardFocus == true")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.06, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.06, dy: 0.25)))
+        wait(field, "hasKeyboardFocus == false")
+
+        XCTAssertFalse(app.buttons["Close matches"].exists)
+        let after = try await commands().filter { $0.hasPrefix("search") }.count
+        XCTAssertEqual(after, before, "Leaving the box must not search")
+    }
+
     func testFindMusic() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

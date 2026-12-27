@@ -7,6 +7,8 @@ struct RemoteView: View {
     @State private var showsSettings = false
     @State private var isReordering = false
     @State private var matchesFrame = CGRect.zero
+    @State private var searchFrame = CGRect.zero
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         TabView {
@@ -28,10 +30,12 @@ struct RemoteView: View {
             Tab("Music", systemImage: "music.note") {
                 page("Music") {
                     banner
-                    MusicSection(model: model, matchesFrame: $matchesFrame)
+                    MusicSection(model: model, isTyping: $isTyping, searchFrame: $searchFrame, matchesFrame: $matchesFrame)
                 }
-                // Tapping anywhere outside the matches closes them. Simultaneous, so buttons still get the tap.
+                .scrollDismissesKeyboard(.immediately)
+                // Tapping outside the search box puts the keyboard away, and tapping outside the matches closes them. Simultaneous, so buttons still get the tap.
                 .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+                    if isTyping, !searchFrame.contains(tap.location) { isTyping = false }
                     if !model.songs.isEmpty, !matchesFrame.contains(tap.location) { withAnimation { model.clearSongs() } }
                 })
                 .onDisappear { model.clearSongs() }
@@ -340,6 +344,8 @@ struct SpeakerTile: View {
 
 struct MusicSection: View {
     let model: AudioModel
+    var isTyping: FocusState<Bool>.Binding
+    @Binding var searchFrame: CGRect
     @Binding var matchesFrame: CGRect
     @Environment(\.openURL) private var openURL
     private var music: NowPlaying? { model.music }
@@ -352,7 +358,8 @@ struct MusicSection: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            FindMusicBar(model: model)
+            FindMusicBar(model: model, isTyping: isTyping)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { searchFrame = $0 }
             if !model.songs.isEmpty {
                 SongResults(model: model)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { matchesFrame = $0 }
