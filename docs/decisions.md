@@ -135,17 +135,18 @@ This took the most experimenting. The WiiM has an undocumented queue service (`P
 
 An early test on real equipment covered Zone 2 power, volume and source, all four speakers, and WiiM play and pause. The one-song playlist method was also tested on the real WiiM.
 
+The author has since used the TV button and the iPhone's volume buttons with the real equipment, and both worked.
+
 These have automated tests only against pretend devices:
 
-- Zone 1 controls
+- Zone 1's controls on the Status tab
 - presets, shuffle and repeat
 - seeking
 - Play turning rooms on and setting their source
-- the five switches, matching volumes and pausing the music with the last one off
-- the controls on the Status tab
-- the iPhone's volume buttons, which the simulator doesn't have
+- pausing the music with the last switch off
+- the other controls on the Status tab
 
-Voice search can't be tested in the simulator, so it needs checking on an iPhone.
+Voice search can't be tested in the simulator, so it needs checking on an iPhone. The same goes for the volume buttons after any change to them.
 
 ## Ideas not built
 
