@@ -1,45 +1,37 @@
-# AudioMaster
+<p align="center"><img src="docs/images/icon.png" width="96" alt="AudioMaster app icon"></p>
+<h1 align="center">AudioMaster</h1>
+<p align="center">One iPhone remote for the amplifier, the speakers and the music.</p>
 
-An iPhone remote for a home audio setup, over local Wi-Fi:
+<p align="center">
+  <img src="docs/images/zones.png" width="250" alt="Zones tab with All On and All Off, two amplifier zones and four speaker buttons">
+  <img src="docs/images/music.png" width="250" alt="Music tab with artwork, playback controls, seek bar and presets">
+  <img src="docs/images/dark.png" width="250" alt="Zones tab in dark mode">
+</p>
 
-- **Denon AVR-X2700H** amplifier: power, source, volume and mute for Zone 1 and Zone 2
-- **Audioflow 3S-4Z** speaker switch: each of the four outputs on or off
-- **WiiM Pro Plus** streamer: playback, seek, shuffle, repeat, presets, and song search by typing or voice
+AudioMaster replaces three separate apps with one. It talks straight to the equipment over home Wi-Fi, with no account or server of its own.
 
-All On and All Off work across the devices, zones can be renamed, and the zone cards can be reordered with a long press.
-
-## Install
-
-1. Open `AudioMaster.xcodeproj` in Xcode. The app needs iOS 18 or later.
-2. Under **Signing & Capabilities**, choose your own team and change the bundle identifier.
-3. Choose your iPhone and press Run.
-
-With a free Apple ID the app stops opening after 7 days. Run it from Xcode again to renew it.
-
-The default device addresses are in `Kit/Sources/AudioMasterKit/AudioModel.swift`. They can also be changed in the app's Settings.
-
-## Music search
-
-Search needs your own Google API key with **YouTube Data API v3** enabled. Paste it into the app under **Settings > Music search**. It is stored on the phone and is not part of this repo. Without a key, search copies the words and opens the WiiM Home app.
-
-Playing a found song uses the WiiM's own queue service, which is undocumented, and needs YouTube Music signed in on the WiiM. A WiiM or YouTube update could break it.
-
-## Layout
-
-| Folder | Contents |
+| Device | What you can control |
 | --- | --- |
-| `App` | SwiftUI screens |
-| `Kit` | Swift package with the device clients and app logic, plus unit tests |
-| `UITests` | Simulator tests |
-| `Tools/fake_devices.py` | Pretend devices for the simulator tests |
+| **Denon AVR-X2700H** amplifier | Power, source, volume and mute, for two zones |
+| **Audioflow 3S-4Z** speaker switch | Each of four sets of speakers, on or off |
+| **WiiM Pro Plus** streamer | Play, pause, skip, seek, shuffle, repeat, presets and song search |
 
-## Tests
+These are the only models it has been used with.
 
-```sh
-cd Kit && swift test
-```
+## Guides
 
-This doesn't contact real equipment. Two sets of tests do, and are off by default:
+- **[Using the app](docs/using-the-app.md)**: what each screen and button does
+- **[Setting up](docs/setup.md)**: install it on your iPhone, connect your devices and turn on music search
+- **[How it works](docs/how-it-works.md)**: code layout, device connections and tests
 
-- `AUDIOMASTER_LIVE=1` reads from the devices, and contacts YouTube and Google.
-- `AUDIOMASTER_LIVE_CONTROL=denon,audioflow,wiim` **changes real equipment**, including power and volume.
+## Good to know
+
+- It works only while the iPhone is on the same network as the equipment.
+- Playing a searched song uses an undocumented WiiM feature, so a WiiM or YouTube update could break it.
+- This is a personal project. It isn't made or endorsed by Denon, Audioflow, WiiM or Google.
+
+The music and artwork in the screenshots are made up.
+
+## License
+
+[MIT](LICENSE): free to use, change and share, as long as you keep the copyright notice.
