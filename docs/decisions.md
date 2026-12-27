@@ -6,6 +6,7 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 
 - [Overall design](#overall-design)
 - [Amplifier](#amplifier)
+- [Rooms](#rooms)
 - [Speaker switch](#speaker-switch)
 - [WiiM](#wiim)
 - [Playing a searched song](#playing-a-searched-song)
@@ -28,12 +29,10 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 
 **Each zone is switched separately.** The Denon also has a command that switches the whole amplifier. The app never sends it, because it would affect a zone someone else is using.
 
-**Each zone has its own power switch.** Earlier versions had All On and All Off buttons, which only switched Zone 2 because Zone 1 is the TV. A switch on each zone replaced them.
+**Starting music turns on the rooms used last and sets Zone 2 to CBL/SAT**, the WiiM's input. Play, presets and searched songs all do this, so the music can be heard. There are limits:
 
-**Starting music turns on Zone 2 and sets it to CBL/SAT**, the WiiM's input. Play, presets and searched songs all do this, so the music can be heard. There are limits:
-
-- If Zone 2 is already on, nothing about it changes, because someone may be listening to another source.
-- If Zone 1 is already playing the WiiM, Zone 2 stays off.
+- If any room is already on, nothing changes, because someone may be listening to another source.
+- If Zone 1 is already playing the WiiM, the rooms stay off.
 - Zone 1 is never turned on this way.
 - If Zone 2 was set to follow Zone 1, it changes to CBL/SAT. Changing the TV's source then doesn't cut off the music.
 
@@ -52,6 +51,28 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 | Zone 2 ignored TV Audio in both attempts. | Doesn't offer it for Zone 2. |
 | Zone 2 ignored Blu-ray and Game in the one attempt made. | Still offers them, and says so if the change fails. |
 | During a test that switched Zone 2 to NET and then to Source, Zone 1 turned on and changed to NET. The cause was never proven. | Doesn't offer NET for Zone 2. |
+
+## Rooms
+
+**The app treats the system as five places: the TV and four rooms.** Earlier versions had a card for each amp zone and separate speaker buttons, so hearing one room took two steps. Now there is one card with five switches. A room is on only when its speaker output and Zone 2 are both on, and the app works out both.
+
+**The order of steps matters.**
+
+- First room on: the speaker outputs are set before Zone 2 turns on. If the speaker switch fails, Zone 2 stays off, so nothing starts in the wrong room.
+- Last room off: Zone 2 turns off before the output does.
+- Zone 2 already on with no rooms: the volume and source are put right before a room is opened.
+
+**Each change starts by asking the devices for their state**, because the screen can be a few seconds old. Quick taps wait in line and are done in order.
+
+**Rooms turned off within a minute of each other are remembered together.** Otherwise Play would bring back only the last one you turned off.
+
+**One volume covers both amp zones when they play the same source.** On different sources, people are listening to different things, so the volume controls only the zone with the WiiM, or the rooms if neither has it. A zone that joins the same source takes the volume and mute of the one already playing. The shared limit is the lower of the two maximums. If the zones were set apart, the shared control starts from the quieter one, so nothing jumps up.
+
+**Sources are chosen only on the Status tab.** Play sets the rooms to the WiiM and the TV joins them with a tap, so the main card rarely needs a source. A picker there was removed because it named the TV's source even when only rooms were selected.
+
+**The last place off pauses the music**, because nobody can hear it.
+
+**The Status tab skips all of this.** It shows what each device reports and changes one thing at a time.
 
 ## Speaker switch
 
@@ -103,7 +124,9 @@ This took the most experimenting. The WiiM has an undocumented queue service (`P
 ## Screens
 
 - **Music has its own tab**, which keeps the zone controls on one screen.
-- **Zone cards are compact**, with the source beside the name, so everything fits without scrolling.
+- **The TV button is orange only when it plays the WiiM.** On any other source it stays grey but says it's on, because orange means the music is playing there. Tapping it while rooms are playing makes the TV join them. It used to turn the TV off, which was a surprise. Tapping again restores its earlier source, volume and power, so joining the music never loses the TV's settings. If the TV was switched off or changed outside the app in between, nothing is restored.
+- **The volume buttons are read indirectly.** iOS has no official way for a remote app to use them. The app watches the phone's own volume, treats a small change as a press, then puts it back using a hidden system volume control (`VolumeButtons`). It can't work from the lock screen or in the background, and an iOS update could break it. It pauses during voice search, which needs the phone's audio.
+- **The Zones tab is one card**, so there is nothing to reorder and no need to know which amp zone a room is on.
 - **The app opens on Music**, including when you come back to it, because starting music is the usual first step.
 - **Matches close on an outside tap**, and that tap still works the button underneath.
 - **The seek bar sends one command on release**, not a stream of them while dragging.
@@ -117,7 +140,10 @@ These have automated tests only against pretend devices:
 - Zone 1 controls
 - presets, shuffle and repeat
 - seeking
-- Play turning on Zone 2 and setting its source
+- Play turning rooms on and setting their source
+- the five switches, matching volumes and pausing the music with the last one off
+- the controls on the Status tab
+- the iPhone's volume buttons, which the simulator doesn't have
 
 Voice search can't be tested in the simulator, so it needs checking on an iPhone.
 

@@ -74,7 +74,7 @@ struct SettingsView: View {
     private func address(_ kind: DeviceKind) -> Binding<String> {
         Binding(get: { model.addresses[kind] ?? "" }, set: { model.addresses[kind] = $0 })
     }
-    /// Kept short so the name, source, volume and switch fit on one line.
+    /// Kept short so the name fits in its button and headings.
     private func ampName(_ zone: AmpZone) -> Binding<String> {
         Binding(get: { model.ampZoneNames[zone] ?? zone.defaultName }, set: { model.ampZoneNames[zone] = String($0.prefix(14)) })
     }

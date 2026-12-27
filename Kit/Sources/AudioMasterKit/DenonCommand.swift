@@ -1,7 +1,7 @@
 import Foundation
 
 /// Amp inputs, by the name the Denon uses on the wire.
-public enum AmpSource: String, CaseIterable, Sendable {
+public enum AmpSource: String, Codable, CaseIterable, Sendable {
     case cblSat = "SAT/CBL"
     /// Plays whatever Zone 1 is playing.
     case followZone1 = "SOURCE"

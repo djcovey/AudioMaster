@@ -1,10 +1,23 @@
 import XCTest
 
-/// Needs Tools/fake_devices.py running. Pass its address with TEST_RUNNER_FAKE_HOST.
+/// Needs Tools/fake_devices.py running. Pass its address with TEST_RUNNER_FAKE_HOST, and its PORT_SHIFT with TEST_RUNNER_FAKE_SHIFT.
 @MainActor
 final class RemoteUITests: XCTestCase {
+    private let host = ProcessInfo.processInfo.environment["FAKE_HOST"] ?? "127.0.0.1"
+    private let shift = Int(ProcessInfo.processInfo.environment["FAKE_SHIFT"] ?? "") ?? 0
+    private var devices: [String] {
+        ["-address.denon", "\(host):\(9023 + shift)", "-address.audioflow", "\(host):\(9080 + shift)", "-address.wiim", "\(host):\(9443 + shift)"]
+    }
+    private var search: [String] { ["-wiimQueuePort", "\(9444 + shift)", "-pretendYouTube", "http://\(host):\(9445 + shift)", "-youtubeKey", "test"] }
+
+    private func flip(_ s: XCUIElement) {
+        wait(s, "enabled == true")
+        // A switch with its label in the same row is only the last part of that row.
+        s.coordinate(withNormalizedOffset: CGVector(dx: s.frame.width > 100 ? 0.93 : 0.8, dy: 0.5)).tap()
+    }
+
     private func commands() async throws -> [String] {
-        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:9099/log")!)
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(9099 + shift)/log")!)
         return try JSONDecoder().decode([String].self, from: data)
     }
 
@@ -20,65 +33,153 @@ final class RemoteUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [e], timeout: seconds), .completed, "\(element) \(format)")
     }
 
-    func testWholeRemote() async throws {
+    func testRooms() async throws {
         continueAfterFailure = false
-        let host = ProcessInfo.processInfo.environment["FAKE_HOST"] ?? "127.0.0.1"
         let app = XCUIApplication()
-        app.launchArguments = ["-address.denon", "\(host):9023", "-address.audioflow", "\(host):9080", "-address.wiim", "\(host):9443"]
+        app.launchArguments = devices
         app.launch()
 
+        let earlier = try await commands().count
         // Opens on Music, which is the first tab, with Settings at the top left.
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
-        let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"]
+        let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"], statusTab = app.tabBars.buttons["Status"]
         XCTAssertTrue(music.isSelected)
         XCTAssertLessThan(music.frame.midX, zonesTab.frame.midX)
         XCTAssertLessThan(app.buttons["Settings"].frame.midX, app.frame.width / 4)
-        // Play turns the Ceiling Zone on.
+        // Play turns the Living room on.
         app.buttons["Play"].tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
         app.buttons["Pause"].tap()
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
         zonesTab.tap()
-
         for device in ["Denon", "Speakers", "WiiM"] {
             XCTAssertTrue(app.descendants(matching: .any)["\(device), connected"].firstMatch.waitForExistence(timeout: 10), device)
         }
-        let living = app.buttons["Living room"], alfresco = app.buttons["Alfresco"]
-        let level = app.staticTexts["level2"], title = app.staticTexts["trackTitle"]
-        XCTAssertEqual(living.value as? String, "On")
-        let tvSwitch = app.switches["TV Zone power"], ceilingSwitch = app.switches["Ceiling Zone power"]
-        func flip(_ s: XCUIElement) {
-            wait(s, "enabled == true")
-            s.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
-        }
+
+        // One card: five switches, one volume and one source.
+        let tv = app.buttons["TV"], living = app.buttons["Living room"], alfresco = app.buttons["Alfresco"]
+        let garage = app.buttons["Garage"], rumpus = app.buttons["Rumpus"], level = app.staticTexts["level"]
+        wait(living, "value == 'On'", 12)
         wait(level, "label == '40'", 12)
-        XCTAssertFalse(app.buttons["All On"].exists || app.buttons["All Off"].exists)
-        flip(ceilingSwitch)
-        wait(level, "label == 'Off'", 12)
-        let garage = app.buttons["Garage"], rumpus = app.buttons["Rumpus"]
+        XCTAssertEqual(tv.value as? String, "Off")
+        XCTAssertEqual(app.switches.count, 0)
+        XCTAssertEqual(app.sliders.count, 1)
+        XCTAssertLessThan(tv.frame.maxY, living.frame.minY)
         XCTAssertEqual(rumpus.frame.minX, living.frame.minX, accuracy: 1)
         XCTAssertGreaterThan(rumpus.frame.minY, living.frame.minY)
         XCTAssertEqual(garage.frame.minX, alfresco.frame.minX, accuracy: 1)
         XCTAssertEqual(garage.frame.minY, rumpus.frame.minY, accuracy: 1)
-        // Moved buttons still switch their own outputs.
+        // The last one off switches the amp off.
+        living.tap()
+        wait(living, "value == 'Off'")
+        wait(level, "label == 'Off'", 12)
+        snap("1-off")
+        // Two quick taps both count, and each button switches its own output.
+        living.tap()
         rumpus.tap()
+        wait(level, "label == '40'", 12)
         wait(rumpus, "value == 'On'")
         XCTAssertEqual(garage.value as? String, "Off")
+        wait(app.buttons["Volume up"], "enabled == true", 12)
         rumpus.tap()
         wait(rumpus, "value == 'Off'")
-        snap("1-start")
-
-        flip(ceilingSwitch)
-        wait(level, "label == '40'", 12)
-        wait(ceilingSwitch, "enabled == true")
-        app.buttons["Ceiling Zone volume up"].tap()
+        XCTAssertEqual(living.value as? String, "On")
+        wait(app.buttons["Volume up"], "enabled == true", 12)
+        app.buttons["Volume up"].tap()
         wait(level, "label == '41'")
-        alfresco.tap()
-        wait(alfresco, "value == 'On'")
         snap("2-on")
 
-        app.tabBars.buttons["Music"].tap()
-        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 3), "The zone switch must not start music")
+        // Turning rooms on doesn't start music. Turning the last one off stops it, and leaves the TV alone.
+        music.tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 3))
+        app.buttons["Play"].tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+        zonesTab.tap()
+        // The TV joins the rooms, on their source and volume.
+        let ready = app.buttons["Volume up"]
+        tv.tap()
+        wait(tv, "value == 'On'", 12)
+        wait(ready, "enabled == true", 12)
+        XCTAssertEqual(level.label, "41")
+        // On another source it's separate, and the card controls only the rooms.
+        statusTab.tap()
+        app.buttons["statusSource1"].tap()
+        app.buttons["TV Audio"].tap()
+        wait(app.buttons["statusSource1"], "label CONTAINS 'TV Audio'", 12)
+        zonesTab.tap()
+        wait(tv, "value == 'On · TV Audio'", 12)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'CBL/SAT'")).firstMatch.exists, "The card doesn't name sources for the volume")
+        app.buttons["Volume up"].tap()
+        wait(level, "label == '42'")
+        snap("3-split")
+        // Tapping it then brings it back to the music instead of turning it off.
+        tv.tap()
+        snap("k-switching")
+        wait(tv, "value == 'On'", 12)
+        wait(ready, "enabled == true", 12)
+        XCTAssertEqual(level.label, "42")
+        // Tapping it again puts it back on its own source and volume.
+        tv.tap()
+        wait(tv, "value == 'On · TV Audio'", 12)
+        wait(app.buttons["Volume up"], "enabled == true", 12)
+        XCTAssertEqual(tv.value as? String, "On · TV Audio")
+        living.tap()
+        wait(living, "value == 'Off'")
+        wait(app.buttons["Volume up"], "enabled == true", 12)
+        XCTAssertTrue((tv.value as? String)?.hasPrefix("On ·") == true, "On, but not with the music")
+        XCTAssertEqual(level.label, "41", "The TV has its own volume back")
+
+        // Status: what each device reports, with controls that change one thing only.
+        statusTab.tap()
+        let zone2 = app.switches["Amp Zone 2 power"], outputB = app.switches["Output B"]
+        XCTAssertTrue(zone2.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["Amp Zone 1 power"].value as? String, "1")
+        XCTAssertEqual(zone2.value as? String, "0")
+        XCTAssertEqual(app.staticTexts["statusVolume1"].label, "41")
+        snap("e-status")
+        flip(zone2)
+        wait(zone2, "value == '1'", 12)
+        app.buttons["Amp Zone 2 volume up"].tap()
+        wait(app.staticTexts["statusVolume2"], "label == '43'")
+        XCTAssertEqual(app.staticTexts["statusVolume1"].label, "41", "Fine tuning one zone leaves the other")
+        app.buttons["statusSource2"].tap()
+        app.buttons["Game"].tap()
+        wait(app.buttons["statusSource2"], "label CONTAINS 'Game'")
+        snap("h-status-tuned")
+        zonesTab.tap()
+        XCTAssertTrue(app.staticTexts["Amp on, no rooms selected"].waitForExistence(timeout: 5))
+        XCTAssertEqual(living.value as? String, "Off")
+        XCTAssertEqual(level.label, "41", "No rooms, so it controls the TV")
+        snap("f-no-rooms")
+        statusTab.tap()
+        app.swipeUp()
+        flip(outputB)
+        wait(outputB, "value == '1'")
+        zonesTab.tap()
+        wait(alfresco, "value == 'On'")
+        XCTAssertFalse(app.staticTexts["Amp on, no rooms selected"].exists)
+        wait(level, "label == '43'")
+        alfresco.tap()
+        wait(alfresco, "value == 'Off'")
+        tv.tap()
+        wait(level, "label == 'Off'", 12)
+
+        let sent = Array(try await commands().dropFirst(earlier))
+        XCTAssertEqual(sent.first { $0.hasPrefix("audioflow") }, "audioflow /zones 1 0 0 0")
+        XCTAssertTrue(sent.contains("denon Z2ON") && sent.contains("denon Z241") && sent.contains("denon Z2OFF") && sent.contains("audioflow /zones/2 1"))
+        XCTAssertEqual(sent.filter { $0.hasPrefix("denon ZM") }, ["denon ZMON", "denon ZMOFF"], "Only the TV button switches the TV")
+        XCTAssertEqual(sent.filter { $0.hasPrefix("denon MV") }, ["denon MV41", "denon MV42", "denon MV41"], "Matched each time it joins, put back each time it leaves")
+    }
+
+    func testMusicAndTV() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = devices
+        app.launch()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
+        let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"]
+        let level = app.staticTexts["level"], title = app.staticTexts["trackTitle"], tv = app.buttons["TV"], statusTab = app.tabBars.buttons["Status"]
+        XCTAssertTrue(app.buttons["Dinner"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Dinner"].isHittable, "Presets should be visible without scrolling")
         XCTAssertTrue(app.buttons["Browse in WiiM Home"].isHittable)
         app.buttons["Next"].tap()
@@ -105,66 +206,51 @@ final class RemoteUITests: XCTestCase {
         snap("3-music")
         app.tabBars.buttons["Zones"].tap()
 
-        app.buttons["source2"].tap()
-        snap("4-sources")
+        // The preset turned the Living room on.
+        wait(level, "label == '40'", 12)
+        // Sources are chosen on Status. Rooms can't play TV Audio or HEOS Music.
+        let source1 = app.buttons["statusSource1"], source2 = app.buttons["statusSource2"]
+        func choose(_ name: String, _ source: XCUIElement) {
+            wait(source, "enabled == true", 12)
+            source.tap()
+            // Not the pickers themselves, which show the same names.
+            app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'statusSource'", name)).firstMatch.tap()
+            wait(source, "label CONTAINS '\(name)'", 12)
+        }
+        statusTab.tap()
+        wait(source2, "enabled == true AND label CONTAINS 'CBL/SAT'", 12)
+        source2.tap()
         XCTAssertTrue(app.buttons["Blu-ray"].waitForExistence(timeout: 3))
-        // The only match is Zone 1's current source, not an entry in this menu.
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'TV Audio' AND identifier != 'source1'")).count, 0)
+        snap("4-room-sources")
         XCTAssertFalse(app.buttons["HEOS Music"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'TV Audio' AND identifier != 'statusSource1'")).count, 0)
         app.buttons["Game"].tap()
-        wait(app.buttons["source2"], "label CONTAINS 'Game'")
-
-        // Zone 1: on, WiiM source, volume, then left on while Zone 2 is switched off.
-        let tvLevel = app.staticTexts["level1"]
-        XCTAssertLessThan(tvLevel.frame.minY, level.frame.minY, "TV Zone starts above Ceiling Zone")
-        XCTAssertEqual(app.buttons["source1"].frame.minX, app.buttons["source2"].frame.minX, accuracy: 0.5)
-        XCTAssertEqual(tvLevel.label, "Off")
-        XCTAssertEqual(tvSwitch.frame.minX, ceilingSwitch.frame.minX, accuracy: 0.5)
-        flip(tvSwitch)
-        wait(tvLevel, "label == '48'", 12)
-        wait(tvSwitch, "enabled == true")
-        app.buttons["source1"].tap()
-        XCTAssertTrue(app.buttons["HEOS Music"].waitForExistence(timeout: 3))
-        snap("6-zone1-sources")
-        app.buttons["CBL/SAT"].tap()
-        wait(app.buttons["source1"], "label CONTAINS 'CBL/SAT'")
-        app.buttons["TV Zone volume up"].tap()
-        wait(tvLevel, "label == '49'")
-        snap("7-zone1")
-        // The widest header: a long source name while muted.
-        app.buttons["source1"].tap()
-        app.buttons["HEOS Music"].tap()
-        wait(app.buttons["source1"], "label CONTAINS 'HEOS Music'")
-        app.buttons["TV Zone mute"].tap()
-        wait(tvLevel, "label == 'Muted'")
-        snap("8-widest")
-        app.buttons["TV Zone mute"].tap()
-        wait(tvLevel, "label == '49'")
-
-        flip(ceilingSwitch)
-        wait(level, "label == 'Off'", 12)
-        XCTAssertEqual(tvLevel.label, "49", "Switching Zone 2 must leave Zone 1 alone")
-        XCTAssertEqual(living.value as? String, "On")
-        XCTAssertEqual(alfresco.value as? String, "On")
-
-        // Hold a card, drag Ceiling Zone above TV Zone, and check it's remembered after a restart.
-        app.staticTexts["TV Zone"].press(forDuration: 1)
-        let handles = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Reorder'  AND label CONTAINS 'Zone'"))
-        XCTAssertTrue(handles.firstMatch.waitForExistence(timeout: 3))
-        snap("9-reorder")
-        let from = app.staticTexts["Ceiling Zone"].frame, to = app.staticTexts["TV Zone"].frame
-        let origin = app.coordinate(withNormalizedOffset: .zero), handleX = app.frame.width - 44
-        origin.withOffset(CGVector(dx: handleX, dy: from.midY))
-            .press(forDuration: 0.5, thenDragTo: origin.withOffset(CGVector(dx: handleX, dy: to.midY - 12)))
-        app.buttons["Done"].tap()
-        XCTAssertTrue(level.waitForExistence(timeout: 3))
-        XCTAssertLessThan(level.frame.minY, tvLevel.frame.minY)
-        app.terminate()
-        app.launch()
+        wait(source2, "label CONTAINS 'Game'", 12)
         zonesTab.tap()
-        XCTAssertTrue(level.waitForExistence(timeout: 5))
-        XCTAssertLessThan(level.frame.minY, tvLevel.frame.minY)
-        snap("a-reordered")
+
+        // The TV joins on whatever the rooms are playing.
+        let ready = app.buttons["Volume up"]
+        tv.tap()
+        wait(tv, "value == 'On · Game'", 12)
+        wait(ready, "enabled == true", 12)
+        XCTAssertEqual(level.label, "40")
+        snap("7-both")
+        statusTab.tap()
+        choose("CBL/SAT", source2)
+        choose("CBL/SAT", source1)
+        zonesTab.tap()
+        wait(tv, "value == 'On'")
+        ready.tap()
+        wait(level, "label == '41'")
+        snap("9-music-on-tv")
+        app.buttons["Mute"].tap()
+        wait(level, "label == 'Muted'")
+        app.buttons["Mute"].tap()
+        wait(level, "label == '41'")
+        statusTab.tap()
+        choose("HEOS Music", source1)
+        zonesTab.tap()
+        wait(tv, "value == 'On · HEOS Music'")
 
         // Coming back to the app opens Music too.
         XCUIDevice.shared.press(.home)
@@ -172,6 +258,11 @@ final class RemoteUITests: XCTestCase {
         app.activate()
         wait(music, "selected == true")
 
+        // Leave the pretend devices off for the next test.
+        zonesTab.tap()
+        app.buttons["Living room"].tap()
+        tv.tap()
+        wait(level, "label == 'Off'", 12)
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Connected"].firstMatch.waitForExistence(timeout: 5))
         snap("5-settings")
@@ -180,20 +271,17 @@ final class RemoteUITests: XCTestCase {
         let seeks = sent.compactMap { $0.hasPrefix("wiim setPlayerCmd:seek:") ? Int($0.split(separator: ":").last!) : nil }
         XCTAssertEqual(seeks.count, 1, "Only the final position is sent")
         XCTAssertEqual(Double(seeks.first ?? 0), 100, accuracy: 25)
-        XCTAssertTrue(sent.contains("denon Z2ON") && sent.contains("denon Z241") && sent.contains("denon Z2OFF"))
-        XCTAssertTrue(sent.contains("wiim setPlayerCmd:loopmode:2") && sent.contains("audioflow /zones/4 1") && sent.contains("audioflow /zones/2 1") && sent.contains("wiim MCUKeyShortClick:2"))
-        XCTAssertFalse(sent.contains { $0.hasPrefix("audioflow /zones ") })
-        XCTAssertEqual(sent.filter { $0 == "wiim setPlayerCmd:pause" }.count, 1, "Only the Pause button pauses")
-        XCTAssertEqual(sent.filter { $0.hasPrefix("denon ") && !$0.hasPrefix("denon Z2") }, ["denon ZMON", "denon SISAT/CBL", "denon MV49", "denon SINET", "denon MUON", "denon MUOFF"])
+        XCTAssertTrue(sent.contains("wiim setPlayerCmd:loopmode:2") && sent.contains("wiim MCUKeyShortClick:2") && sent.contains("audioflow /zones 1 0 0 0"))
+        XCTAssertEqual(sent.filter { $0.hasPrefix("denon ") && !$0.hasPrefix("denon Z2") },
+                       ["denon ZMON", "denon MV40", "denon SIGAME", "denon SISAT/CBL", "denon MV41", "denon MUON", "denon MUOFF", "denon SINET", "denon ZMOFF"])
+        XCTAssertTrue(["denon Z2SAT/CBL", "denon Z241", "denon Z2MUON", "denon Z2MUOFF"].allSatisfy(sent.contains), "The rooms follow")
     }
 
     /// Named to run last, because it leaves the pretend WiiM playing.
     func testZFindAndPlay() async throws {
         continueAfterFailure = false
-        let host = ProcessInfo.processInfo.environment["FAKE_HOST"] ?? "127.0.0.1"
         let app = XCUIApplication()
-        app.launchArguments = ["-address.denon", "\(host):9023", "-address.audioflow", "\(host):9080", "-address.wiim", "\(host):9443",
-                               "-wiimQueuePort", "9444", "-pretendYouTube", "http://\(host):9445", "-youtubeKey", "test"]
+        app.launchArguments = devices + search
         app.launch()
         app.tabBars.buttons["Music"].tap()
         let title = app.staticTexts["trackTitle"], field = app.textFields["Song, artist or playlist"]
@@ -241,18 +329,16 @@ final class RemoteUITests: XCTestCase {
         wait(close, "exists == false")
         let after = try await commands()
         XCTAssertEqual(after.filter { $0.hasPrefix("queue") }, ["queue TLvid2", "queue RDAMVMvid0"])
-        XCTAssertEqual(after.last { $0.hasPrefix("denon Z2O") }, "denon Z2ON", "Choosing a song turns the Ceiling Zone on")
-        app.tabBars.buttons["Zones"].tap()
-        wait(app.buttons["source2"], "label CONTAINS 'CBL/SAT'")
+        XCTAssertEqual(after.last { $0.hasPrefix("denon Z2O") }, "denon Z2ON", "Choosing a song turns the rooms on")
+        app.tabBars.buttons["Status"].tap()
+        wait(app.buttons["statusSource2"], "label CONTAINS 'CBL/SAT'")
     }
 
     /// Also runs late, because it changes what the pretend WiiM is doing.
     func testZLeaveSearchBox() async throws {
         continueAfterFailure = false
-        let host = ProcessInfo.processInfo.environment["FAKE_HOST"] ?? "127.0.0.1"
         let app = XCUIApplication()
-        app.launchArguments = ["-address.denon", "\(host):9023", "-address.audioflow", "\(host):9080", "-address.wiim", "\(host):9443",
-                               "-wiimQueuePort", "9444", "-pretendYouTube", "http://\(host):9445", "-youtubeKey", "test"]
+        app.launchArguments = devices + search
         app.launch()
         app.tabBars.buttons["Music"].tap()
         let title = app.staticTexts["trackTitle"], field = app.textFields["Song, artist or playlist"]
@@ -286,6 +372,36 @@ final class RemoteUITests: XCTestCase {
         XCTAssertEqual(after, before, "Leaving the box must not search")
     }
 
+    /// The simulator has no volume buttons, so the app pretends one is pressed.
+    func testZVolumeButton() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = devices
+        app.launch()
+        app.tabBars.buttons["Zones"].tap()
+        let living = app.buttons["Living room"], level = app.staticTexts["level"]
+        XCTAssertTrue(living.waitForExistence(timeout: 10))
+        wait(app.buttons["Mute"], "exists == true")
+        try await Task.sleep(for: .seconds(1))
+        if living.value as? String == "Off" { living.tap() }
+        wait(living, "value == 'On'", 12)
+        wait(app.buttons["Volume up"], "enabled == true", 12)
+        let before = try XCTUnwrap(Int(level.label))
+        app.terminate()
+
+        app.launchArguments = devices + ["-pretendVolumePress", "YES"]
+        app.launch()
+        let pill = app.descendants(matching: .any)["volumePill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 12))
+        snap("m-volume-pill")
+        wait(pill, "exists == false")
+        app.tabBars.buttons["Zones"].tap()
+        wait(level, "label == '\(before + 1)'")
+        XCTAssertEqual(app.sliders.count, 1, "The hidden system volume isn't announced")
+        let sent = try await commands()
+        XCTAssertEqual(sent.last { $0.hasPrefix("denon Z2") }, "denon Z2\(before + 1)")
+    }
+
     func testFindMusic() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -311,5 +427,11 @@ final class RemoteUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(app.staticTexts["Copied “Better Than Ezra & friends”. Paste it into the search in WiiM Home."].waitForExistence(timeout: 5))
         snap("c-search")
+
+        // Status says a device can't be reached instead of showing values.
+        app.tabBars.buttons["Status"].tap()
+        XCTAssertTrue(app.staticTexts["Can't be reached on the network"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.switches.count, 0)
+        snap("g-unreachable")
     }
 }

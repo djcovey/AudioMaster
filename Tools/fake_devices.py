@@ -2,12 +2,14 @@
 """Pretend Denon, Audioflow and WiiM, for trying the app in the simulator without touching real equipment.
 
 Ports: Denon 9023, Audioflow 9080, WiiM 9443 (HTTPS), WiiM queue 9444, YouTube 9445, and every command received at http://127.0.0.1:9099/log
+To run several at once, give each a different PORT_SHIFT, which is added to every port, including the log's.
 Usage: fake_devices.py [address to listen on, default 127.0.0.1]
 """
 import html, json, os, re, socketserver, ssl, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
+SHIFT = int(os.environ.get("PORT_SHIFT", 0))
 LOG = []
 tv = {"on": False, "vol": 48, "mute": False, "src": "TV"}
 amp = {"on": False, "vol": 40, "mute": False, "src": "SAT/CBL"}
@@ -145,7 +147,7 @@ class LogPage(Web):
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer.daemon_threads = True
-wiim = ThreadingHTTPServer((HOST, 9443), WiiM)
+wiim = ThreadingHTTPServer((HOST, 9443 + SHIFT), WiiM)
 with tempfile.TemporaryDirectory() as d:
     key, cert = os.path.join(d, "k.pem"), os.path.join(d, "c.pem")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
@@ -153,8 +155,8 @@ with tempfile.TemporaryDirectory() as d:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
 wiim.socket = ctx.wrap_socket(wiim.socket, server_side=True)
-for s in (socketserver.ThreadingTCPServer((HOST, 9023), Denon), ThreadingHTTPServer((HOST, 9080), Audioflow), wiim,
-          ThreadingHTTPServer((HOST, 9444), Queue), ThreadingHTTPServer((HOST, 9445), YouTube)):
+for s in (socketserver.ThreadingTCPServer((HOST, 9023 + SHIFT), Denon), ThreadingHTTPServer((HOST, 9080 + SHIFT), Audioflow), wiim,
+          ThreadingHTTPServer((HOST, 9444 + SHIFT), Queue), ThreadingHTTPServer((HOST, 9445 + SHIFT), YouTube)):
     threading.Thread(target=s.serve_forever, daemon=True).start()
 print("Fake devices running on", HOST, flush=True)
-ThreadingHTTPServer(("127.0.0.1", 9099), LogPage).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", 9099 + SHIFT), LogPage).serve_forever()

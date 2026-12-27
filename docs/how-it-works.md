@@ -73,6 +73,8 @@ xcodebuild test -project AudioMaster.xcodeproj -scheme AudioMaster \
 
 Restart the pretend devices before each run, because the tests expect them in their starting state.
 
+To run tests on two simulators at once, start a second set with `PORT_SHIFT=100` and pass `TEST_RUNNER_FAKE_SHIFT=100` to the second test run. Three at once overloaded a 10-core Mac.
+
 ### Tests on real equipment
 
 These are off unless you ask for them. Run them from the `Kit` folder.

@@ -3,7 +3,7 @@
 <p align="center">One iPhone remote for the amplifier, the speakers and the music.</p>
 
 <p align="center">
-  <img src="docs/images/zones.png" width="250" alt="Zones tab with two amplifier zones and four speaker buttons">
+  <img src="docs/images/zones.png" width="250" alt="Zones tab with switches for the TV and four rooms">
   <img src="docs/images/music.png" width="250" alt="Music tab with artwork, playback controls, seek bar and presets">
   <img src="docs/images/dark.png" width="250" alt="Zones tab in dark mode">
 </p>
@@ -12,9 +12,11 @@ AudioMaster replaces three separate apps with one. It talks straight to the equi
 
 | Device | What you can control |
 | --- | --- |
-| **Denon AVR-X2700H** amplifier | Power, source, volume and mute, for two zones |
-| **Audioflow 3S-4Z** speaker switch | Each of four sets of speakers, on or off |
+| **Denon AVR-X2700H** amplifier | Power, source, volume and mute, for the TV and the ceiling speakers |
+| **Audioflow 3S-4Z** speaker switch | Each of four rooms, on or off |
 | **WiiM Pro Plus** streamer | Play, pause, skip, seek, shuffle, repeat, presets and song search |
+
+The TV and four rooms appear as five switches with one volume. The app works out what to change on the amplifier and speaker switch.
 
 These are the only models it has been used with.
 

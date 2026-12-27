@@ -6,10 +6,12 @@ import Speech
 @MainActor @Observable
 final class VoiceSearch {
     private(set) var isListening = false
+    /// From the tap until the microphone is released.
+    var isActive: Bool { isStarting || isListening }
     private(set) var text = ""
     var problem: String?
 
-    @ObservationIgnored private var isStarting = false
+    private var isStarting = false
     @ObservationIgnored private var recorder: SpeechRecorder?
     @ObservationIgnored private var silence: Task<Void, Never>?
     @ObservationIgnored private var onFinish: ((String) -> Void)?

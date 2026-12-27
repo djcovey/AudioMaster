@@ -30,7 +30,7 @@ Give each device a fixed address in your router, so it doesn't change later.
 
 To build in your own addresses, edit `defaultAddress` in `Kit/Sources/AudioMasterKit/AudioModel.swift`.
 
-The Speakers card shows outputs in the order A, B, D, C to suit the author's rooms. To change that, edit `speakerButtons` in the same file.
+The room buttons show outputs in the order A, B, D, C to suit the author's rooms. To change that, edit `speakerButtons` in the same file.
 
 ## Turn on music search
 

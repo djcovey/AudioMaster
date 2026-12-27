@@ -1,10 +1,11 @@
 # Using the app
 
-AudioMaster has two tabs: **Music** for the WiiM, and **Zones** for the amplifier and speakers. It always opens on Music.
+AudioMaster has three tabs: **Music** for the WiiM, **Zones** for the TV and rooms, and **Status** for checking the equipment. It always opens on Music.
 
 - [Music](#music)
 - [Finding a song](#finding-a-song)
 - [Zones](#zones)
+- [Status](#status)
 - [Settings](#settings)
 - [If something isn't working](#if-something-isnt-working)
 
@@ -12,13 +13,13 @@ AudioMaster has two tabs: **Music** for the WiiM, and **Zones** for the amplifie
 
 <img src="images/music.png" width="280" align="right" alt="Music tab">
 
-- **Play** also turns on the Ceiling Zone and sets it to CBL/SAT, so you can hear the music. Choosing a preset or a searched song does the same. The Ceiling Zone is left alone if it's already on, or if the TV Zone is already playing the WiiM.
+- **Play** also turns on the rooms you used last and sets them to CBL/SAT, so you can hear the music. The first time, that's the Living room. Choosing a preset or a searched song does the same. Nothing changes if a room is already on, or if the TV is already playing the WiiM.
 - **Shuffle and repeat** sit on either side of the main controls. A dot underneath means it's on. Repeat steps through off, all and one.
 - **Seek bar:** drag and let go to jump. It's greyed out for anything without a set length, such as live radio.
 - **Browse in WiiM Home** opens WiiM's own app, where you can browse your music services.
 - **Presets** are the ones saved in WiiM Home. Tap one to play it.
 
-If neither zone is playing the WiiM, a reminder appears here.
+If the WiiM can't be heard anywhere, a reminder appears here.
 
 <br clear="right">
 
@@ -49,37 +50,37 @@ Search needs a [free Google key](setup.md#turn-on-music-search). Without one, th
 
 **The three status marks** show whether the app can reach each device. Green means connected.
 
-**Zone cards** each have a power switch, source, volume and mute. If the Ceiling Zone is above your maximum volume when you turn it on, the app turns it down.
+**The five switches** are the TV and four rooms. Orange means on. If the TV is on but playing something other than the WiiM, its button is grey and says what, such as **On · TV Audio**.
 
-Turning a zone off doesn't pause the music.
+**Tapping the TV while rooms are playing** makes it join them, on the same source and volume. Tap again and it goes back to how it was: on with its old source and volume, or off. The amplifier takes a few seconds, so the button shows a spinner until it's done. With every room off, the button just turns the TV on or off.
 
-**Speakers** turns each set of speakers on or off. Orange means on.
+The app switches the amplifier and speakers to match.
 
-<br clear="right">
+**One volume and mute** control everything that's playing the same source. If the TV and rooms are on different sources, they control only the rooms. If only the TV has the WiiM, they control the TV instead.
 
-### Playing the WiiM in either zone
+When the TV and rooms play the same source, whichever joins takes the volume already playing. If that's above either zone's maximum in Settings, everything comes down to that maximum.
 
-The app expects the WiiM to be connected to the amplifier's **CBL/SAT** input. Choose CBL/SAT in one zone or both.
+**The iPhone's volume buttons** do the same as the slider, on every tab, while the app is open and something is on. The new volume shows for a moment if you're on another tab. The phone's own volume stays where it was. When nothing is on, or the app isn't on screen, the buttons control the phone as usual.
 
-### Choosing a source
+**Turning off the last place that can hear the WiiM** also pauses the music.
 
-<img src="images/sources.png" width="280" align="right" alt="Source menu open for the Ceiling Zone">
-
-Tap the source beside the zone's name. The zone has to be on.
-
-**Source (same as TV Zone)** makes the Ceiling Zone follow whatever the TV Zone is playing.
-
-TV Audio is offered only for the TV Zone, because the amplifier ignored it for the other zone. It may ignore other inputs there too. If that happens, the app tells you.
+Rooms turned off within a minute of each other count as used together, so Play brings them all back.
 
 <br clear="right">
 
-### Changing the order of the cards
+## Status
 
-<img src="images/reorder.png" width="280" align="right" alt="Reorder Cards screen">
+<img src="images/status.png" width="280" align="right" alt="Status tab">
 
-1. Press and hold any card.
-2. Drag the handles into the order you want.
-3. Tap **Done**.
+This shows what the amplifier and speaker switch report themselves, for fine tuning or if something gets out of step. Amp Zone 1 is the TV and Amp Zone 2 is all the rooms.
+
+**Sources** are chosen here. The app expects the WiiM on the amplifier's **CBL/SAT** input. All four rooms share one source, because they share one amplifier zone. TV Audio isn't offered for the rooms, because the amplifier ignored it there.
+
+Each control here changes **only that one thing**, so you can set a different source or volume for the TV and the rooms. The Zones tab then shows both volumes, such as **40–48**, if they're on the same source. Changing the volume there makes them the same again. A room can be heard when its speaker output and Amp Zone 2 are both on.
+
+If a device can't be reached, this tab says so instead of showing old values. Pull down to check again.
+
+If the amplifier is on with every room off, the Zones tab says **Amp on, no rooms selected**. Turn on a room there, or turn off Amp Zone 2 here.
 
 <br clear="right">
 

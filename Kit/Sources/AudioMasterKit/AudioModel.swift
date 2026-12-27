@@ -21,12 +21,6 @@ public enum DeviceHealth: Equatable, Sendable {
     case problem(String)
 }
 
-/// The cards on the Zones tab, in their starting order.
-public enum HomeCard: String, CaseIterable, Identifiable, Sendable {
-    case zone1, zone2, speakers
-    public var id: String { rawValue }
-}
-
 /// Everything the screen shows and does.
 @MainActor @Observable
 public final class AudioModel {
@@ -38,6 +32,8 @@ public final class AudioModel {
     public private(set) var presets: [MusicPreset] = []
     public private(set) var health: [DeviceKind: DeviceHealth] = [:]
     public private(set) var isBusy = false
+    /// What each tapped room is changing to, shown until its change finishes. The TV is number 0.
+    private var pendingRooms: [Int: (on: Bool, tap: Int)] = [:]
     public private(set) var isFindingMusic = false
     /// What the last search found, best match first.
     public private(set) var songs: [Song] = []
@@ -57,17 +53,8 @@ public final class AudioModel {
     private static func nameKey(_ zone: AmpZone) -> String { "ampZoneName\(zone.rawValue)" }
     public func name(_ zone: AmpZone) -> String {
         let custom = ampZoneNames[zone]?.trimmingCharacters(in: .whitespaces) ?? ""
-        return custom.isEmpty ? zone.defaultName : custom
-    }
-
-    public var cardOrder: [HomeCard] { didSet { defaults.set(cardOrder.map(\.rawValue), forKey: "cardOrder") } }
-    /// Keeps every card on screen even if the saved order is missing some.
-    private static func loadOrder(_ d: UserDefaults) -> [HomeCard] {
-        var order: [HomeCard] = []
-        for card in (d.stringArray(forKey: "cardOrder") ?? []).compactMap(HomeCard.init) + HomeCard.allCases where !order.contains(card) {
-            order.append(card)
-        }
-        return order
+        // "TV Zone" was the built-in name in earlier versions.
+        return custom.isEmpty || (zone == .one && custom == "TV Zone") ? zone.defaultName : custom
     }
 
     /// The loudest the app will set each zone.
@@ -88,6 +75,12 @@ public final class AudioModel {
     @ObservationIgnored private var revision: [DeviceKind: Int] = [:]
     @ObservationIgnored private var volumeTarget: [AmpZone: Int] = [:]
     @ObservationIgnored private var explainedOutage = false
+    /// What the TV is going back to while it leaves the music.
+    private var tvReturning: ZoneState?
+    @ObservationIgnored private var roomQueue: Task<Void, Never>?
+    @ObservationIgnored private var taps = 0
+    /// The rooms that were on when the current run of switching off began.
+    @ObservationIgnored private var switchingOff: (rooms: Set<Int>, at: Date)?
     @ObservationIgnored private var volumeTask: [AmpZone: Task<Void, Never>] = [:]
 
     public init(defaults: UserDefaults = .standard) {
@@ -98,7 +91,6 @@ public final class AudioModel {
         addresses = Self.loadAddresses(defaults)
         zoneNames = defaults.dictionary(forKey: "zoneNames") as? [String: String] ?? [:]
         ampZoneNames = AmpZone.allCases.reduce(into: [:]) { $0[$1] = defaults.string(forKey: Self.nameKey($1)) }
-        cardOrder = Self.loadOrder(defaults)
         maxVolume = Self.defaultMax.reduce(into: [:]) { $0[$1.key] = defaults.object(forKey: Self.maxKey($1.key)) as? Int ?? $1.value }
         connect()
     }
@@ -111,7 +103,6 @@ public final class AudioModel {
         addresses = [:]
         zoneNames = [:]
         ampZoneNames = [:]
-        cardOrder = HomeCard.allCases
         maxVolume = Self.defaultMax
         self.amplifier = amplifier; self.speakers = speakers; self.streamer = streamer
     }
@@ -201,6 +192,8 @@ public final class AudioModel {
             if inputs.isEmpty { inputs = (try? await amplifier.inputs()) ?? [] }
             guard start == revision[.denon] else { return }
             amp = state
+            // Switched or changed outside the app since it joined, so there's nothing to put back.
+            if !isBusy, let before = tvBefore, let tv = state[.one], !tv.isOn || tv.source != before.joined { tvBefore = nil }
             health[.denon] = .ok
         } catch { if start == revision[.denon] { fail(.denon, error) } }
     }
@@ -262,11 +255,12 @@ public final class AudioModel {
     // MARK: Single controls
 
     /// Runs one action, reports a failure, then reads back what the device actually did.
-    private func act(_ kind: DeviceKind, _ work: () async throws -> Void) async {
+    @discardableResult private func act(_ kind: DeviceKind, _ work: () async throws -> Void) async -> Bool {
+        var worked = true
         bump(kind)
         do { try await work() } catch {
-            fail(kind, error)
-            message = "\(kind.label): \(error.localizedDescription)"
+            worked = false
+            report(kind, error)
         }
         bump(kind)
         switch kind {
@@ -274,36 +268,282 @@ public final class AudioModel {
         case .audioflow: await refreshSpeakers()
         case .wiim: await refreshMusic()
         }
+        return worked
     }
 
+    private func report(_ kind: DeviceKind, _ error: Error) {
+        fail(kind, error)
+        message = "\(kind.label): \(error.localizedDescription)"
+    }
+
+    /// Switches one amp zone and nothing else, for the Status tab. The Zones tab uses `setTV` and `setRoom`.
     public func setPower(_ on: Bool, in zone: AmpZone) async {
         guard !isBusy else { return }
         message = nil
-        await switchPower(on, in: zone)
-    }
-
-    private func switchPower(_ on: Bool, in zone: AmpZone, thenPlay source: AmpSource? = nil) async {
-        guard let amplifier, !isBusy else { return }
+        guard let amplifier else { return }
         isBusy = true
+        defer { isBusy = false }
         volumeTarget[zone] = nil
         await act(.denon) {
             try await amplifier.setPower(on, in: zone)
             if on, zone == .two { try await lowerToMaximum(zone, amplifier) }
-            if let source, try await amplifier.status(zone).source != source { try await amplifier.setSource(source, in: zone) }
         }
-        isBusy = false
     }
 
-    /// Starting music turns Zone 2 on and sets it to the WiiM, so the music can be heard. If Zone 2 is already on,
-    /// someone may be listening to something else, so it's left alone. The same goes if Zone 1 already has the music.
-    private func wakeZone2() async {
+    // MARK: Rooms
+
+    /// A room can be heard only when its speaker output and Zone 2 are both on.
+    public func isRoomOn(_ room: SpeakerZone) -> Bool {
+        pendingRooms[room.id]?.on ?? (room.isOn && amp[.two]?.isOn == true)
+    }
+
+    public var isTVOn: Bool { pendingRooms[0]?.on ?? (amp[.one]?.isOn == true) }
+
+    /// The TV button has been tapped and the amp is still catching up.
+    public var isTVSwitching: Bool { pendingRooms[0] != nil }
+
+    /// What the TV is playing when it's on but not playing the WiiM, such as "TV Audio".
+    public var otherTVSource: String? {
+        guard isTVOn, let source = tvReturning?.source ?? amp[.one]?.source, source != .cblSat else { return nil }
+        return inputs.first { $0.source == source }?.name ?? source.defaultName
+    }
+
+    /// Zone 2 is on but has no speakers to play through. Normally only happens if something was changed outside the app.
+    public var isAmpOnWithNoRooms: Bool {
+        !isBusy && pendingRooms.isEmpty && amp[.two]?.isOn == true && !zones.isEmpty && !zones.contains(where: \.isOn)
+    }
+
+    /// Whether the WiiM can be heard anywhere. True until the devices have answered, so nothing is claimed too early.
+    public var isWiiMHeard: Bool {
+        amp.isEmpty || playsWiiM(.one) || (playsWiiM(.two) && (zones.isEmpty || zones.contains(where: \.isOn)))
+    }
+
+    /// Turns one room on or off, and Zone 2 with the first and last room. Quick taps are done in order.
+    public func setRoom(_ id: Int, on: Bool) async {
+        await change(id, on: on) { await self.changeRoom(id, on: on) }
+    }
+
+    /// The TV button. If rooms are playing something else, the TV joins them instead of turning off.
+    /// Goes by what the buttons show, so a room that's still switching counts as already switched.
+    public func tapTV() async {
+        let isApart = tvReturning != nil || !Self.isSameSource(amp[.one] ?? .init(), amp[.two] ?? .init())
+        let canJoin = zones.contains(where: isRoomOn) && isApart
+        await setTV(!isTVOn || canJoin)
+    }
+
+    /// Speaker outputs are selected, or the switch hasn't answered yet.
+    private var hasRooms: Bool { zones.isEmpty || zones.contains(where: \.isOn) }
+
+    /// Turns the TV on or off. Turning it on while rooms are playing gives it their source and volume. Turning it off again puts
+    /// everything back as it was, so a TV that was already on with something else goes back to that. The rooms stay as they are.
+    public func setTV(_ on: Bool) async {
+        let back = on ? nil : tvBefore.flatMap { $0.joined == amp[.one]?.source ? $0.state : nil }
+        tvReturning = back?.isOn == true ? back : nil
+        await change(0, on: on || back?.isOn == true) { await self.changeTV(on) }
+        if pendingRooms[0] == nil { tvReturning = nil }
+    }
+
+    /// How the TV was before it joined the rooms, and the source it joined them on. Saved, because the app may be closed in between.
+    private struct TVBefore: Codable {
+        var isOn: Bool, volume: Int, isMuted: Bool, source: AmpSource?, joined: AmpSource?
+        var state: ZoneState { ZoneState(isOn: isOn, volume: volume, isMuted: isMuted, source: source) }
+        init(_ state: ZoneState, joined: AmpSource?) {
+            isOn = state.isOn; volume = state.volume; isMuted = state.isMuted; source = state.source
+            self.joined = joined
+        }
+    }
+    private var tvBefore: TVBefore? {
+        get { defaults.data(forKey: "tvBefore").flatMap { try? JSONDecoder().decode(TVBefore.self, from: $0) } }
+        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "tvBefore") }
+    }
+
+    /// Puts back the TV's earlier source, volume and mute. The quieter of the two volumes covers the change.
+    private func restoreTV(_ before: ZoneState, _ amplifier: any Amplifier) async throws {
+        let now = try await amplifier.status(.one), level = min(before.volume, maximum(.one))
+        if level < now.volume { try await reach(level, .one, amplifier) }
+        if let source = before.source, source != now.source { try await amplifier.setSource(source, in: .one) }
+        if level > now.volume { try await reach(level, .one, amplifier) }
+        if before.isMuted != now.isMuted { try await amplifier.setMute(before.isMuted, in: .one) }
+    }
+
+    private func change(_ id: Int, on: Bool, _ work: @escaping @MainActor () async -> Void) async {
+        taps += 1
+        let tap = taps
+        pendingRooms[id] = (on, tap)
+        message = nil
+        await inTurn(work)
+        if pendingRooms[id]?.tap == tap { pendingRooms[id] = nil }
+    }
+
+    /// Runs one room change at a time, after any power change already under way.
+    private func inTurn(_ work: @escaping @MainActor () async -> Void) async {
+        let earlier = roomQueue
+        let task = Task {
+            await earlier?.value
+            while isBusy { try? await Task.sleep(for: .milliseconds(100)) }
+            isBusy = true
+            await work()
+            isBusy = false
+        }
+        roomQueue = task
+        await task.value
+    }
+
+    private func changeTV(_ on: Bool) async {
         guard let amplifier else { return }
-        // Another power change may be under way. Give it time to finish.
-        for _ in 1...40 where isBusy { try? await Task.sleep(for: .milliseconds(250)) }
+        let tv: ZoneState, rooms: ZoneState
+        do { (tv, rooms) = (try await amplifier.status(.one), try await amplifier.status(.two)) } catch { return report(.denon, error) }
+        volumeTarget[.one] = nil
+        let before = tvBefore.flatMap { tv.isOn && $0.joined == tv.source ? $0.state : nil }
+        await act(.denon) {
+            if on {
+                let hasCompany = rooms.isOn && hasRooms
+                let joined = hasCompany && !Self.isSameSource(tv, rooms) ? rooms.source : nil
+                if hasCompany, !tv.isOn || joined != nil { tvBefore = TVBefore(tv, joined: joined ?? tv.source) }
+                if !tv.isOn { try await amplifier.setPower(true, in: .one) }
+                // Volume first, so the music doesn't start louder than it is in the rooms.
+                if !tv.isOn || joined != nil { try await matchVolume(.one, source: joined, amplifier) }
+                if let joined { try await amplifier.setSource(joined, in: .one) }
+            } else {
+                tvBefore = nil
+                // Put back while it's still on, because source commands can wake a zone that's off.
+                var problem: Error?
+                if let before { do { try await restoreTV(before, amplifier) } catch { problem = error } }
+                if tv.isOn, before?.isOn != true { try await amplifier.setPower(false, in: .one) }
+                if let problem { throw problem }
+            }
+        }
+        // Nobody else was listening, so the music would play to an empty house.
+        if !on, tv.isOn, tv.source == .cblSat, !rooms.isOn { await pauseIfPlaying() }
+    }
+
+    /// Gives a zone the same volume and mute as the other one, if that's on and playing the same source. If that's louder than either
+    /// zone's maximum, both come down to it. `source` is what the zone is about to be set to, if that isn't done yet.
+    private func matchVolume(_ zone: AmpZone, source: AmpSource? = nil, _ amplifier: any Amplifier) async throws {
+        let other: AmpZone = zone == .one ? .two : .one
+        let playing = try await amplifier.status(other)
+        var mine = try await amplifier.status(zone)
+        if let source { mine.source = source }
+        guard playing.isOn, zone == .one ? Self.isSameSource(mine, playing) : Self.isSameSource(playing, mine) else {
+            if zone == .two { try await lowerToMaximum(zone, amplifier) }
+            return
+        }
+        let level = min(playing.volume, maximum(.one), maximum(.two))
+        try await reach(level, zone, amplifier)
+        if playing.volume != level { try await reach(level, other, amplifier) }
+        if try await amplifier.status(zone).isMuted != playing.isMuted { try await amplifier.setMute(playing.isMuted, in: zone) }
+    }
+
+    private static func isSameSource(_ one: ZoneState, _ two: ZoneState) -> Bool {
+        one.source == two.source || two.source == .followZone1
+    }
+
+    private func reach(_ level: Int, _ zone: AmpZone, _ amplifier: any Amplifier) async throws {
+        // Checked each time, because the amp can ignore a volume command just after waking.
+        for attempt in 1...8 {
+            if try await amplifier.status(zone).volume == level { return }
+            try await amplifier.setVolume(level, in: zone)
+            // It usually works first time, so the first check is quick.
+            try await Task.sleep(for: .milliseconds(attempt == 1 ? 150 : 500))
+        }
+        throw DeviceError.refused("Couldn't match the volume")
+    }
+
+    private func changeRoom(_ id: Int, on: Bool) async {
+        guard let amplifier, let speakers else { return }
         // Asked fresh, because what's on screen can be a few seconds old.
-        if let now = try? await amplifier.status(.two), now.isOn { return }
-        if let tv = try? await amplifier.status(.one), tv.isOn, tv.source == .cblSat { return }
-        await switchPower(true, in: .two, thenPlay: .cblSat)
+        let selected: Set<Int>
+        do { selected = try await selectedOutputs(speakers) } catch { return report(.audioflow, error) }
+        let isAmpOn: Bool
+        do { isAmpOn = try await amplifier.status(.two).isOn } catch {
+            guard !on else { return report(.denon, error) }
+            isAmpOn = true // Unknown. Trying to switch it off is the safe choice.
+        }
+        let heard = isAmpOn ? selected : []
+        if on {
+            if heard.isEmpty {
+                guard await openRooms([id], isAmpOn: isAmpOn, amplifier, speakers) else { return }
+            } else {
+                guard await act(.audioflow, { _ = try await speakers.setZone(id, on: true) }) else { return }
+            }
+            switchingOff = nil
+            lastRooms = heard.union([id])
+        } else {
+            let left = heard.subtracting([id])
+            if isAmpOn, left.isEmpty {
+                volumeTarget[.two] = nil
+                await act(.denon) { try await amplifier.setPower(false, in: .two) }
+                await pauseUnlessTVHasIt(amplifier)
+            }
+            // Done even if the amp didn't answer, because it still silences the room.
+            guard await act(.audioflow, { _ = try await speakers.setZone(id, on: false) }) else { return }
+            if heard.contains(id) { rememberSwitchingOff(from: heard, to: left) }
+        }
+    }
+
+    private func selectedOutputs(_ speakers: any SpeakerSwitch) async throws -> Set<Int> {
+        Set(try await speakers.zones().filter { $0.isEnabled && $0.isOn }.map(\.id))
+    }
+
+    /// Selects exactly these rooms and gets Zone 2 playing. While Zone 2 is off the speakers go first, so if they fail nothing
+    /// starts in the wrong room. If it's already on with no rooms, the volume and source are put right before anyone can hear it.
+    private func openRooms(_ rooms: Set<Int>, isAmpOn: Bool, source: AmpSource? = nil, _ amplifier: any Amplifier, _ speakers: any SpeakerSwitch) async -> Bool {
+        func select() async -> Bool {
+            await act(.audioflow) { _ = try await speakers.setAll(on: rooms) }
+        }
+        if !isAmpOn { guard await select() else { return false } }
+        volumeTarget[.two] = nil
+        let ready = await act(.denon) {
+            if !isAmpOn { try await amplifier.setPower(true, in: .two) }
+            try await matchVolume(.two, source: source, amplifier)
+            if let source, try await amplifier.status(.two).source != source { try await amplifier.setSource(source, in: .two) }
+        }
+        guard ready else { return false }
+        return isAmpOn ? await select() : true
+    }
+
+    /// With the last room off nobody can hear the music, unless the TV is playing it.
+    private func pauseUnlessTVHasIt(_ amplifier: any Amplifier) async {
+        guard let tv = try? await amplifier.status(.one), !(tv.isOn && tv.source == .cblSat) else { return }
+        await pauseIfPlaying()
+    }
+
+    private func pauseIfPlaying() async {
+        guard let streamer, let now = try? await streamer.nowPlaying().playback, now == .playing || now == .loading else { return }
+        await send(.pause)
+    }
+
+    /// The rooms Play turns on. Living room until the app has some to remember.
+    private var lastRooms: Set<Int> {
+        get { Set(defaults.array(forKey: "lastRooms") as? [Int] ?? [1]) }
+        set { defaults.set(newValue.sorted(), forKey: "lastRooms") }
+    }
+
+    /// Rooms switched off one after another count as used together, so Play brings them all back, not just the final one.
+    private func rememberSwitchingOff(from heard: Set<Int>, to left: Set<Int>) {
+        let recent = switchingOff.flatMap { Date.now.timeIntervalSince($0.at) < togetherFor ? $0.rooms : nil }
+        let rooms = recent ?? heard
+        switchingOff = (rooms, .now)
+        lastRooms = left.isEmpty ? rooms : left
+    }
+    @ObservationIgnored var togetherFor: TimeInterval = 60
+
+    /// Starting music turns on the rooms used last, set to the WiiM, so it can be heard. If any room is already on, someone may be
+    /// listening to something else, so nothing changes. The same goes if the TV already has the music.
+    private func wakeRooms() async {
+        await inTurn { [self] in
+            guard let amplifier, let speakers else { return }
+            let two: ZoneState, tv: ZoneState
+            do { (two, tv) = (try await amplifier.status(.two), try await amplifier.status(.one)) } catch { return report(.denon, error) }
+            if tv.isOn, tv.source == .cblSat { return }
+            let outputs: [SpeakerZone]
+            do { outputs = try await speakers.zones().filter(\.isEnabled) } catch { return report(.audioflow, error) }
+            if two.isOn, outputs.contains(where: \.isOn) { return }
+            var rooms = lastRooms.intersection(outputs.map(\.id))
+            if rooms.isEmpty, let first = outputs.first { rooms = [first.id] }
+            guard !rooms.isEmpty else { return }
+            if await openRooms(rooms, isAmpOn: two.isOn, source: .cblSat, amplifier, speakers) { switchingOff = nil }
+        }
     }
 
     private func lowerToMaximum(_ zone: AmpZone, _ amplifier: any Amplifier) async throws {
@@ -316,6 +556,52 @@ public final class AudioModel {
         throw DeviceError.refused("Couldn't lower the volume to your maximum")
     }
 
+    // MARK: One volume
+
+    private var onZones: [AmpZone] { AmpZone.allCases.filter { amp[$0]?.isOn == true } }
+    public var isAnythingOn: Bool { !onZones.isEmpty }
+
+    /// Whether the TV and rooms are both on but playing different things. The shared volume then leaves one of them alone.
+    var isSplit: Bool {
+        guard let one = amp[.one], let two = amp[.two], one.isOn, two.isOn else { return false }
+        return !Self.isSameSource(one, two)
+    }
+
+    /// What the shared volume and mute control: everything that's on if it's all playing the same source. Otherwise whichever has the WiiM, or the rooms if neither does.
+    var volumeZones: [AmpZone] {
+        guard isSplit else { return onZones }
+        return !hasRooms || (playsWiiM(.one) && !playsWiiM(.two)) ? [.one] : [.two]
+    }
+
+    /// The two ends differ only if zones playing the same source were set apart on the Status tab or outside the app.
+    public var sharedVolume: ClosedRange<Int>? {
+        let levels = volumeZones.compactMap { amp[$0]?.volume }
+        guard let low = levels.min(), let high = levels.max() else { return nil }
+        return low...high
+    }
+    public var sharedMaximum: Int { volumeZones.map(maximum).min() ?? maximum(.two) }
+    public var isAllMuted: Bool { isAnythingOn && volumeZones.allSatisfy { amp[$0]?.isMuted == true } }
+
+    public func setSharedVolume(_ value: Int) {
+        let target = min(value, sharedMaximum)
+        for zone in volumeZones { setVolume(target, in: zone) }
+    }
+
+    /// One step up or down, for the phone's volume buttons. Does nothing while the amp is switching, like the slider.
+    /// Returns the new volume, or nil if nothing moved.
+    @discardableResult public func stepSharedVolume(_ step: Int) -> Int? {
+        guard !isBusy, let now = sharedVolume?.lowerBound else { return nil }
+        let next = min(max(now + step, 0), sharedMaximum)
+        setSharedVolume(next)
+        return next
+    }
+
+    public func toggleSharedMute() async {
+        guard let amplifier else { return }
+        let zones = volumeZones, mute = !isAllMuted
+        await act(.denon) { for zone in zones { try await amplifier.setMute(mute, in: zone) } }
+    }
+
     public func setSource(_ source: AmpSource, in zone: AmpZone) async {
         guard let amplifier else { return }
         await act(.denon) { try await amplifier.setSource(source, in: zone) }
@@ -326,17 +612,18 @@ public final class AudioModel {
         await act(.denon) { try await amplifier.setMute(!muted, in: zone) }
     }
 
+    /// Switches one speaker output and nothing else. Rooms use `setRoom`.
     public func setSpeaker(_ id: Int, on: Bool) async {
         guard let speakers else { return }
         if let i = zones.firstIndex(where: { $0.id == id }) { zones[i].isOn = on }
         await act(.audioflow) { _ = try await speakers.setZone(id, on: on) }
     }
 
-    /// Play and presets also turn Zone 2 on. Each happens even if the other fails.
+    /// Play and presets also turn rooms on. Each happens even if the other fails.
     public func music(_ command: StreamerCommand) async {
         switch command {
         case .resume, .preset:
-            async let zone: Void = wakeZone2()
+            async let zone: Void = wakeRooms()
             async let sent: Void = send(command)
             _ = await (zone, sent)
         default: await send(command)
@@ -395,7 +682,7 @@ public final class AudioModel {
         isFindingMusic = true
         defer { isFindingMusic = false }
         message = nil
-        async let zone: Void = wakeZone2()
+        async let zone: Void = wakeRooms()
         do {
             if try await start(song, finder) { songs = [] } else { message = "The WiiM couldn't play “\(song.title)”. Try another version." }
         } catch { message = error.localizedDescription }
@@ -408,7 +695,7 @@ public final class AudioModel {
         isFindingMusic = true
         defer { isFindingMusic = false }
         message = nil
-        async let zone: Void = wakeZone2()
+        async let zone: Void = wakeRooms()
         await act(.wiim) {
             try await streamer.play(playlist: "RDAMVM\(song.id)", name: "Like \(song.title)")
             try await waitUntilPlaying(streamer) { true }
@@ -477,7 +764,8 @@ public final class AudioModel {
             }
             bump(.denon)
             volumeTask[zone] = nil
-            await refreshAmp()
+            // The other zone may still be catching up, and reading it now would show its old volume.
+            if volumeTask.isEmpty { await refreshAmp() }
         }
     }
 }

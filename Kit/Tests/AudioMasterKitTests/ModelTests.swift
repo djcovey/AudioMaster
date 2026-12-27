@@ -23,6 +23,8 @@ actor MemorySwitch: SpeakerSwitch {
         return (1...4).map { SpeakerZone(id: $0, name: "Z\($0)", isOn: on.contains($0)) }
     }
     func setZone(_ id: Int, on value: Bool) async throws -> [SpeakerZone] {
+        if broken { throw DeviceError.unreachable }
+        await log.add("speaker \(id) \(value)")
         if value { on.insert(id) } else { on.remove(id) }
         return try zones()
     }
@@ -93,7 +95,7 @@ actor MemoryStreamer: Streamer {
     @Test func playTurnsZone2OnOnlyWhenItIsOff() async {
         let m = make(amp: .init(volume: 85, source: .cblSat))
         await m.music(.resume)
-        #expect(await log.items.sorted() == ["music resume", "two power true", "two vol 60"])
+        #expect(await log.items.filter { $0 != "music resume" } == ["speakers [1]", "two power true", "two vol 60"])
         #expect(m.amp[.two]?.isOn == true && m.amp[.one]?.isOn == false && m.music?.playback == .playing)
         for c in [StreamerCommand.pause, .next, .previous, .seek(5)] { await m.music(c) }
         #expect(await log.items.filter { $0.hasPrefix("two") }.count == 2)
@@ -101,7 +103,7 @@ actor MemoryStreamer: Streamer {
         // Already on and louder than the maximum, set from the amp's own remote: left alone.
         let other = Log()
         let n = AudioModel(amplifier: MemoryAmp(other, [.one: .init(), .two: .init(isOn: true, volume: 75)], broken: false),
-                           speakers: MemorySwitch(other, [], broken: false), streamer: MemoryStreamer(other, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+                           speakers: MemorySwitch(other, [2], broken: false), streamer: MemoryStreamer(other, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
         await n.music(.resume)
         #expect(await other.items == ["music resume"])
     }
@@ -109,10 +111,10 @@ actor MemoryStreamer: Streamer {
     @Test func playSetsZone2ToTheWiiMAfterLoweringIt() async {
         for old in [AmpSource.game, .followZone1] {
             let log = Log()
-            let m = AudioModel(amplifier: MemoryAmp(log, [.one: .init(isOn: true, source: .tv), .two: .init(volume: 85, source: old)], broken: false),
+            let m = AudioModel(amplifier: MemoryAmp(log, [.one: .init(isOn: true, volume: 50, source: .tv), .two: .init(volume: 85, source: old)], broken: false),
                                speakers: MemorySwitch(log, [], broken: false), streamer: MemoryStreamer(log, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
             await m.music(.resume)
-            #expect(await log.items.filter { $0 != "music resume" } == ["two power true", "two vol 60", "two source SAT/CBL"])
+            #expect(await log.items.filter { $0 != "music resume" } == ["speakers [1]", "two power true", "two vol 60", "two source SAT/CBL"])
             #expect(m.playsWiiM(.two) && !m.playsWiiM(.one) && m.message == nil)
         }
     }
@@ -234,7 +236,7 @@ actor MemoryStreamer: Streamer {
         await m.find("numb")
         #expect(await log.items.isEmpty && m.songs.count == 4 && m.message == nil && !m.isFindingMusic)
         await m.play(m.songs[2])
-        #expect(await log.items.sorted() == ["list TLc", "two power true", "two source SAT/CBL"])
+        #expect(await log.items.sorted() == ["list TLc", "speakers [1]", "two power true", "two source SAT/CBL"])
         #expect(m.songs.isEmpty && m.music?.playback == .playing && m.message == nil)
     }
 
@@ -270,20 +272,16 @@ actor MemoryStreamer: Streamer {
         #expect(try XMLDocument(xmlString: x).rootElement()?.name == "PlayList")
     }
 
-    @Test func namesAndCardOrderAreRemembered() {
+    @Test func namesAreRemembered() {
         let d = UserDefaults(suiteName: UUID().uuidString)!
         let m = AudioModel(defaults: d)
-        #expect(m.name(.one) == "TV Zone" && m.name(.two) == "Ceiling Zone")
-        #expect(m.cardOrder == [.zone1, .zone2, .speakers])
+        #expect(m.name(.one) == "TV" && m.name(.two) == "Ceiling Zone")
         m.ampZoneNames[.two] = "Patio"
         m.ampZoneNames[.one] = "  "
-        m.cardOrder = [.zone2, .speakers, .zone1]
         let again = AudioModel(defaults: d)
-        #expect(again.name(.one) == "TV Zone" && again.name(.two) == "Patio")
-        #expect(again.cardOrder == [.zone2, .speakers, .zone1])
-        // "power" was the All On and All Off card, saved by earlier versions.
-        d.set(["speakers", "power", "bogus", "speakers"], forKey: "cardOrder")
-        #expect(AudioModel(defaults: d).cardOrder == [.speakers, .zone1, .zone2])
+        #expect(again.name(.one) == "TV" && again.name(.two) == "Patio")
+        again.ampZoneNames[.one] = "TV Zone"
+        #expect(AudioModel(defaults: d).name(.one) == "TV", "The old built-in name is dropped")
     }
 
     @Test func powerReportsAnUnreachableAmp() async {
@@ -334,5 +332,324 @@ actor MemoryStreamer: Streamer {
         let one = m.inputs(for: .one).map(\.source), two = m.inputs(for: .two).map(\.source)
         #expect(one.contains(.tv) && one.contains(.network) && !one.contains(.followZone1))
         #expect(!two.contains(.tv) && !two.contains(.network) && two.contains(.followZone1))
+    }
+
+    // MARK: Rooms
+
+    func rooms(_ m: AudioModel) -> [Int] { m.zones.filter(m.isRoomOn).map(\.id) }
+
+    @Test func firstAndLastRoomSwitchTheAmp() async {
+        // Outputs 1 and 3 were left selected, but nothing can be heard because Zone 2 is off.
+        let m = make(amp: .init(volume: 85, source: .game), playing: .playing)
+        await m.refresh()
+        #expect(rooms(m) == [])
+        await m.setRoom(2, on: true)
+        #expect(await log.items == ["speakers [2]", "two power true", "two vol 60"])
+        #expect(rooms(m) == [2] && m.amp[.two]?.source == .game && m.amp[.one]?.isOn == false)
+        await m.setRoom(4, on: true)
+        await m.setRoom(2, on: false)
+        #expect(rooms(m) == [4] && m.amp[.two]?.isOn == true && m.music?.playback == .playing)
+        await m.setRoom(4, on: false)
+        #expect(await log.items.dropFirst(3) == ["speaker 4 true", "speaker 2 false", "two power false", "music pause", "speaker 4 false"])
+        #expect(rooms(m) == [] && m.message == nil && !m.isBusy && !m.isAmpOnWithNoRooms)
+    }
+
+    @Test func lastRoomOffKeepsMusicForTheTV() async {
+        let m = make(amp: .init(isOn: true, volume: 40), tv: .init(isOn: true, volume: 48, source: .cblSat), on: [1], playing: .playing)
+        await m.setRoom(1, on: false)
+        #expect(await log.items == ["two power false", "speaker 1 false"])
+        #expect(m.amp[.one] == ZoneState(isOn: true, volume: 48, source: .cblSat))
+    }
+
+    @Test func tvSwitchLeavesRoomsAlone() async {
+        let m = make(amp: .init(isOn: true, volume: 40))
+        await m.setPower(true, in: .one)
+        await m.setPower(false, in: .one)
+        await m.refresh()
+        #expect(rooms(m) == [1, 3])
+        #expect(await log.items == ["one power true", "one power false"])
+    }
+
+    @Test func quickRoomTapsAllCount() async {
+        let m = make(on: [])
+        await m.refresh()
+        async let a: Void = m.setRoom(1, on: true)
+        async let b: Void = m.setRoom(2, on: true)
+        async let c: Void = m.setRoom(3, on: true)
+        _ = await (a, b, c)
+        #expect(rooms(m) == [1, 2, 3] && !m.isBusy)
+        #expect(await log.items.filter { $0.contains("power") } == ["two power true"])
+        // On, off, on again: the last tap wins.
+        let taps = [false, true, false].map { on in Task { await m.setRoom(1, on: on) } }
+        for t in taps { await t.value }
+        #expect(rooms(m) == [2, 3])
+    }
+
+    @Test func brokenSpeakerSwitchKeepsTheAmpOff() async {
+        let m = make(switchBroken: true)
+        await m.setRoom(1, on: true)
+        await m.music(.resume)
+        #expect(await log.items == ["music resume"])
+        #expect(m.message == "Speakers: Can't be reached on the network" && m.music?.playback == .playing && !m.isBusy)
+    }
+
+    @Test func brokenAmp() async {
+        let m = make(ampBroken: true)
+        await m.setRoom(2, on: true)
+        #expect(await log.items.isEmpty && m.message == "Denon: Can't be reached on the network")
+        // Turning a room off still silences it.
+        await m.setRoom(1, on: false)
+        #expect(await log.items == ["speaker 1 false"])
+    }
+
+    @Test func roomsFollowChangesMadeElsewhere() async {
+        // The screen thinks both rooms are on, but Zone 2 was switched off with the amp's own remote.
+        let a = MemoryAmp(log, [.one: .init(), .two: .init(isOn: true, volume: 40)], broken: false)
+        let m = AudioModel(amplifier: a, speakers: MemorySwitch(log, [1, 3], broken: false), streamer: MemoryStreamer(log, .paused),
+                           defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        await m.refresh()
+        #expect(rooms(m) == [1, 3])
+        try? await a.setPower(false, in: .two)
+        await m.setRoom(2, on: true)
+        #expect(rooms(m) == [2])
+    }
+
+    @Test func ampOnWithNoRooms() async {
+        let m = make(amp: .init(isOn: true, volume: 85, source: .game), on: [])
+        await m.refresh()
+        #expect(m.isAmpOnWithNoRooms && !m.isWiiMHeard)
+        // Lowered and set to the WiiM before a room is opened.
+        await m.music(.resume)
+        #expect(await log.items.filter { $0 != "music resume" } == ["two vol 60", "two source SAT/CBL", "speakers [1]"])
+        #expect(!m.isAmpOnWithNoRooms && m.isWiiMHeard)
+    }
+
+    @Test func playBringsBackTheRoomsUsedLast() async {
+        let m = make(on: [])
+        await m.setRoom(2, on: true)
+        await m.setRoom(4, on: true)
+        await m.setRoom(4, on: false)
+        await m.setRoom(2, on: false)
+        await m.music(.resume)
+        #expect(rooms(m) == [2, 4], "Switched off together, so both come back")
+        m.togetherFor = 0
+        await m.setRoom(4, on: false)
+        await m.setRoom(2, on: false)
+        await m.music(.resume)
+        #expect(rooms(m) == [2], "Rumpus went off earlier, so it stays off")
+    }
+
+    @Test func directSwitchesChangeOnlyOneThing() async {
+        let m = make(amp: .init(isOn: true, volume: 40), on: [1], playing: .playing)
+        await m.refresh()
+        await m.setSpeaker(1, on: false)
+        #expect(m.isAmpOnWithNoRooms && m.amp[.two]?.isOn == true)
+        await m.setSpeaker(1, on: true)
+        await m.setPower(false, in: .two)
+        #expect(m.zones.first?.isOn == true && rooms(m) == [])
+        #expect(await log.items == ["speaker 1 false", "speaker 1 true", "two power false"])
+    }
+
+    // MARK: One volume and source
+
+    @Test func joiningZoneTakesThePlayingVolume() async {
+        // A room joins the TV, both on the WiiM.
+        let m = make(amp: .init(volume: 30, isMuted: true, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .cblSat), on: [])
+        await m.setRoom(1, on: true)
+        #expect(await log.items == ["speakers [1]", "two power true", "two vol 48", "two mute false"])
+        #expect(m.sharedVolume == 48...48 && m.isTVOn && rooms(m) == [1] && !m.isSplit)
+        // The TV joins the rooms.
+        let n = make(amp: .init(isOn: true, volume: 35, source: .followZone1), tv: .init(volume: 48, source: .cblSat), on: [2])
+        await n.refresh()
+        await n.setTV(true)
+        #expect(n.sharedVolume == 35...35 && n.amp[.one]?.volume == 35)
+    }
+
+    @Test func joiningAboveAMaximumLowersBoth() async {
+        let m = make(amp: .init(volume: 30, source: .cblSat), tv: .init(isOn: true, volume: 68, source: .cblSat), on: [])
+        await m.setRoom(1, on: true)
+        #expect(m.sharedVolume == 60...60 && m.sharedMaximum == 60)
+    }
+
+    @Test func differentSourcesKeepSeparateVolumes() async throws {
+        let m = make(amp: .init(volume: 30, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .tv), on: [])
+        await m.refresh()
+        #expect(m.volumeZones == [.one] && m.sharedVolume == 48...48)
+        await m.setRoom(1, on: true)
+        #expect(m.isSplit && m.volumeZones == [.two] && m.sharedVolume == 30...30 && m.amp[.one]?.volume == 48)
+        m.setSharedVolume(33)
+        try await Task.sleep(for: .milliseconds(600))
+        await m.toggleSharedMute()
+        #expect(m.isAllMuted && m.amp[.two]?.volume == 33 && m.amp[.one] == ZoneState(isOn: true, volume: 48, source: .tv))
+        await m.toggleSharedMute()
+        // Joining the rooms brings the TV to their volume.
+        await m.tapTV()
+        #expect(!m.isSplit && m.volumeZones == [.one, .two] && m.sharedVolume == 33...33)
+        // The TV has the music and the rooms don't.
+        await m.setSource(.game, in: .two)
+        #expect(m.volumeZones == [.one])
+    }
+
+    @Test func oneVolumeMovesEverythingOnTheSameSource() async throws {
+        let m = make(amp: .init(isOn: true, volume: 40, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .cblSat))
+        await m.refresh()
+        #expect(m.sharedVolume == 40...48)
+        for v in 41...90 { m.setSharedVolume(v) }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(m.sharedVolume == 60...60)
+        await m.toggleSharedMute()
+        #expect(m.isAllMuted && m.amp[.one]?.isMuted == true && m.amp[.two]?.isMuted == true)
+        await m.toggleSharedMute()
+        #expect(!m.isAllMuted)
+        await m.setTV(false)
+        m.setSharedVolume(20)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(m.amp[.two]?.volume == 20 && m.amp[.one]?.volume == 60, "Only what is on moves")
+    }
+
+    @Test func volumeButtonsMoveTheSharedVolume() async throws {
+        let m = make(amp: .init(isOn: true, volume: 59, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .tv))
+        await m.refresh()
+        #expect(m.stepSharedVolume(1) == 60 && m.stepSharedVolume(1) == 60, "Stops at the maximum")
+        #expect(m.stepSharedVolume(-1) == 59 && m.stepSharedVolume(-1) == 58)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(m.amp[.two]?.volume == 58 && m.amp[.one]?.volume == 48)
+        let off = make()
+        await off.refresh()
+        #expect(off.stepSharedVolume(1) == nil)
+    }
+
+    @Test func readsVolumeButtonPresses() {
+        let step: Float = 1 / 16
+        var r = VolumeButtonReader(phoneVolume: 0.5)
+        #expect(r.resting == 0.5)
+        #expect(r.read(0.5 + step) == 1 && r.read(0.5) == 0, "Going back isn't a press")
+        #expect(r.read(0.5 - step) == -1 && r.read(0.5) == 0)
+        // Two quick presses before it goes back.
+        #expect(r.read(0.5 + step) == 1 && r.read(0.5 + 2 * step) == 1 && r.read(0.5) == 0)
+        // If going back doesn't work, both directions are still read correctly.
+        #expect(r.read(0.5 + step) == 1 && r.read(0.5 + 2 * step) == 1 && r.read(0.5 + step) == -1)
+        // Headphones with their own volume.
+        #expect(r.read(1) == 0 && r.resting == 0.8 && r.read(1) == 0)
+        // Already at the end when the app opens: moved away without counting as a press.
+        var end = VolumeButtonReader(phoneVolume: 1)
+        end.willGoBack()
+        #expect(end.resting == 0.8 && end.read(0.8) == 0 && end.read(0.8 + step) == 1 && end.read(0.8) == 0)
+    }
+
+    @Test func turningTheTVOffPausesOnlyWhenNobodyElseListens() async {
+        let m = make(tv: .init(isOn: true, volume: 48, source: .cblSat), playing: .playing)
+        await m.setTV(false)
+        #expect(await log.items == ["one power false", "music pause"])
+        let n = make(amp: .init(isOn: true, volume: 40, source: .cblSat), tv: .init(isOn: true, volume: 40, source: .cblSat), on: [1], playing: .playing)
+        await n.refresh()
+        await n.setTV(false)
+        #expect(n.music?.playback != .paused && rooms(n) == [1])
+    }
+
+    @Test func tvShowsItIsSwitchingUntilDone() async {
+        let m = make(amp: .init(isOn: true, volume: 35, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .tv), on: [1])
+        await m.refresh()
+        #expect(!m.isTVSwitching)
+        let tap = Task { await m.tapTV() }
+        while !m.isTVSwitching { await Task.yield() }
+        #expect(m.amp[.one]?.source == .tv, "Shown before the amp has changed")
+        await tap.value
+        #expect(!m.isTVSwitching && m.otherTVSource == nil)
+        // Also cleared when the amp can't be reached.
+        let broken = make(ampBroken: true)
+        await broken.tapTV()
+        #expect(!broken.isTVSwitching && broken.message != nil)
+    }
+
+    @Test func tvIsMarkedWhenItPlaysSomethingElse() async {
+        let m = make(tv: .init(volume: 48, source: .tv))
+        await m.refresh()
+        #expect(!m.isTVOn && m.otherTVSource == nil)
+        await m.setTV(true)
+        #expect(m.isTVOn && m.otherTVSource == "TV Audio")
+        await m.setSource(.cblSat, in: .one)
+        #expect(m.isTVOn && m.otherTVSource == nil)
+    }
+
+    @Test func tappingTheTVJoinsTheRooms() async {
+        for tvOn in [true, false] {
+            let log = Log()
+            let m = AudioModel(amplifier: MemoryAmp(log, [.one: .init(isOn: tvOn, volume: 48, source: .tv), .two: .init(isOn: true, volume: 35, source: .cblSat)], broken: false),
+                               speakers: MemorySwitch(log, [1], broken: false), streamer: MemoryStreamer(log, .playing), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            await m.refresh()
+            await m.tapTV()
+            #expect(await log.items == (tvOn ? [] : ["one power true"]) + ["one vol 35", "one source SAT/CBL"])
+            #expect(m.isTVOn && m.otherTVSource == nil && !m.isSplit && m.sharedVolume == 35...35)
+            // The next tap puts everything back: on with TV Audio, or off.
+            await m.tapTV()
+            #expect(m.amp[.one] == ZoneState(isOn: tvOn, volume: 48, source: .tv) && m.isTVOn == tvOn)
+            #expect(await log.items.suffix(tvOn ? 2 : 3) == ["one source TV", "one vol 48"] + (tvOn ? [] : ["one power false"]))
+            #expect(m.amp[.two]?.volume == 35 && rooms(m) == [1] && m.music?.playback == .playing)
+        }
+        // No rooms on, so there is nothing to join.
+        let alone = make(tv: .init(isOn: true, volume: 48, source: .tv))
+        await alone.refresh()
+        await alone.tapTV()
+        #expect(!alone.isTVOn)
+        await alone.tapTV()
+        #expect(alone.isTVOn && alone.amp[.one] == ZoneState(isOn: true, volume: 48, source: .tv))
+    }
+
+    @Test func tvGoesBackAfterVolumeChangesAndARestart() async throws {
+        let d = UserDefaults(suiteName: UUID().uuidString)!
+        let a = MemoryAmp(log, [.one: .init(isOn: true, volume: 30, source: .tv), .two: .init(isOn: true, volume: 45, source: .cblSat)], broken: false)
+        let make = { AudioModel(amplifier: a, speakers: MemorySwitch(log, [1], broken: false), streamer: MemoryStreamer(log, .playing), defaults: d) }
+        let m = make()
+        await m.refresh()
+        await m.tapTV()
+        m.setSharedVolume(50)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(m.amp[.one]?.volume == 50)
+        let again = make()
+        await again.refresh()
+        await again.tapTV()
+        #expect(again.amp[.one] == ZoneState(isOn: true, volume: 30, source: .tv) && again.amp[.two]?.volume == 50)
+        #expect(await log.items.suffix(2) == ["one vol 30", "one source TV"], "Turned down before the source changes")
+    }
+
+    @Test func tvChangedElsewhereIsNotPutBack() async throws {
+        let a = MemoryAmp(log, [.one: .init(isOn: true, volume: 48, source: .tv), .two: .init(isOn: true, volume: 35, source: .cblSat)], broken: false)
+        let m = AudioModel(amplifier: a, speakers: MemorySwitch(log, [1], broken: false), streamer: MemoryStreamer(log, .paused), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        await m.refresh()
+        await m.tapTV()
+        try await a.setPower(false, in: .one)
+        await m.refresh()
+        try await a.setPower(true, in: .one)
+        await m.refresh()
+        await m.tapTV()
+        #expect(!m.isTVOn && m.amp[.one]?.source == .cblSat)
+    }
+
+    @Test func tappingTheTVGoesByWhatTheButtonsShow() async {
+        // Last room off, then straight to the TV: both end up off.
+        let m = make(amp: .init(isOn: true, volume: 35, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .tv), on: [1])
+        await m.refresh()
+        let off = Task { await m.setRoom(1, on: false) }
+        while m.isRoomOn(m.zones[0]) { await Task.yield() }
+        await m.tapTV()
+        await off.value
+        #expect(!m.isTVOn && rooms(m) == [] && m.amp[.one]?.source == .tv)
+        // First room on, then straight to the TV: it joins.
+        let n = make(amp: .init(volume: 35, source: .cblSat), tv: .init(isOn: true, volume: 48, source: .tv), on: [])
+        await n.refresh()
+        let on = Task { await n.setRoom(1, on: true) }
+        while !n.isRoomOn(n.zones[0]) { await Task.yield() }
+        await n.tapTV()
+        await on.value
+        #expect(n.isTVOn && n.otherTVSource == nil && rooms(n) == [1] && n.sharedVolume == 35...35)
+    }
+
+    @Test func quickTapsOnTVAndRoomEndInSync() async {
+        let m = make(amp: .init(volume: 30, source: .cblSat), tv: .init(volume: 48, source: .cblSat), on: [])
+        async let tv: Void = m.setTV(true)
+        async let room: Void = m.setRoom(3, on: true)
+        _ = await (tv, room)
+        #expect(m.isTVOn && rooms(m) == [3] && m.sharedVolume?.count == 1 && !m.isBusy)
     }
 }

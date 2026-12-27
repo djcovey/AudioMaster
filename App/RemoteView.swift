@@ -2,22 +2,27 @@ import AudioMasterKit
 import SwiftUI
 
 struct RemoteView: View {
-    private enum Page { case music, zones }
+    private enum Page { case music, zones, status }
     @Bindable var model: AudioModel
     @Environment(\.scenePhase) private var phase
     @State private var selected = Page.music
     @State private var showsSettings = false
-    @State private var isReordering = false
     @State private var matchesFrame = CGRect.zero
     @State private var searchFrame = CGRect.zero
     @FocusState private var isTyping: Bool
+    @State private var volumeButtons = VolumeButtons()
+    /// The volume to show for a moment after a volume button press.
+    @State private var pressedVolume: Int?
+    @State private var presses = 0
+    /// With nothing on, the buttons go back to controlling the phone.
+    private var usesVolumeButtons: Bool { phase == .active && model.isAnythingOn }
 
     var body: some View {
         TabView(selection: $selected) {
             Tab("Music", systemImage: "music.note", value: Page.music) {
                 page("Music") {
                     banner
-                    MusicSection(model: model, isTyping: $isTyping, searchFrame: $searchFrame, matchesFrame: $matchesFrame)
+                    MusicSection(model: model, isTyping: $isTyping, searchFrame: $searchFrame, matchesFrame: $matchesFrame, pauseVolumeButtons: volumeButtons.pause)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 // Tapping outside the search box puts the keyboard away, and tapping outside the matches closes them. Simultaneous, so buttons still get the tap.
@@ -28,23 +33,39 @@ struct RemoteView: View {
                 .onDisappear { model.clearSongs() }
             }
             Tab("Zones", systemImage: "hifispeaker.2.fill", value: Page.zones) {
-                if isReordering {
-                    ReorderView(model: model) { withAnimation { isReordering = false } }
-                } else {
-                    page("AudioMaster") {
-                        banner
-                        StatusRow(model: model)
-                        ForEach(model.cardOrder) { kind in
-                            card(kind)
-                                .contentShape(.rect(cornerRadius: 20))
-                                .onLongPressGesture { withAnimation { isReordering = true } }
-                                .accessibilityAction(named: "Reorder cards") { isReordering = true }
-                        }
-                    }
+                page("AudioMaster") {
+                    banner
+                    StatusRow(model: model)
+                    ZonesCard(model: model)
                 }
             }
+            Tab("Status", systemImage: "list.bullet.rectangle", value: Page.status) {
+                page("Status") {
+                    banner
+                    StatusSection(model: model)
+                }
+                .task { if !model.isBusy { await model.refresh() } }
+            }
         }
-        .sensoryFeedback(.impact, trigger: isReordering)
+        .background(alignment: .topLeading) { SystemVolume(buttons: volumeButtons).frame(width: 1, height: 1) }
+        .overlay(alignment: .top) {
+            if let pressedVolume, selected != .zones {
+                VolumePill(volume: pressedVolume, isMuted: model.isAllMuted).padding(.top, 8).allowsHitTesting(false)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .onChange(of: usesVolumeButtons, initial: true) {
+            volumeButtons.onPress = { step in
+                guard let volume = model.stepSharedVolume(step) else { return }
+                withAnimation { pressedVolume = volume }
+                presses += 1
+            }
+            volumeButtons.use(usesVolumeButtons)
+        }
+        .task(id: presses) {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { withAnimation { pressedVolume = nil } }
+        }
         .sheet(isPresented: $showsSettings) { SettingsView(model: model) }
         .task(id: phase) {
             guard phase == .active else {
@@ -58,14 +79,6 @@ struct RemoteView: View {
                 if !model.isBusy, !model.isSearching { await model.refresh() }
                 try? await Task.sleep(for: .seconds(4))
             }
-        }
-    }
-
-    @ViewBuilder private func card(_ kind: HomeCard) -> some View {
-        switch kind {
-        case .zone1: ZoneSection(model: model, zone: .one)
-        case .zone2: ZoneSection(model: model, zone: .two)
-        case .speakers: SpeakerSection(model: model)
         }
     }
 
@@ -83,45 +96,6 @@ struct RemoteView: View {
                     ToolbarItem(placement: .topBarLeading) { Button("Settings", systemImage: "gearshape") { showsSettings = true } }
                 }
                 .refreshable { await model.refresh() }
-        }
-    }
-}
-
-/// Shown after a long press on a card: every card as a row that can be dragged.
-struct ReorderView: View {
-    @Bindable var model: AudioModel
-    let done: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(model.cardOrder) { card in
-                        Label(title(card), systemImage: icon(card)).font(.headline).padding(.vertical, 10)
-                    }
-                    .onMove { model.cardOrder.move(fromOffsets: $0, toOffset: $1) }
-                } footer: { Text("Drag the handles to change the order.") }
-            }
-            .environment(\.editMode, .constant(.active))
-            .scrollContentBackground(.hidden)
-            .background(Color("PageBackground"))
-            .navigationTitle("Reorder Cards")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done", action: done) }
-        }
-    }
-
-    private func title(_ card: HomeCard) -> String {
-        switch card {
-        case .zone1: model.name(.one)
-        case .zone2: model.name(.two)
-        case .speakers: "Speakers"
-        }
-    }
-    private func icon(_ card: HomeCard) -> String {
-        switch card {
-        case .zone1, .zone2: "slider.horizontal.3"
-        case .speakers: "hifispeaker"
         }
     }
 }
@@ -204,75 +178,90 @@ struct DotStyle: LabelStyle {
     }
 }
 
-/// Power, source, volume and mute for one amp zone.
-struct ZoneSection: View {
+/// The TV and four rooms as five switches, with one volume. The model works out the amp zones and speaker outputs.
+struct ZonesCard: View {
     let model: AudioModel
-    let zone: AmpZone
-    private var amp: ZoneState? { model.amp[zone] }
-    private var isOn: Bool { amp?.isOn == true }
-    private var title: String { model.name(zone) }
-    private var level: Binding<Double> {
-        Binding(get: { Double(min(amp?.volume ?? 0, model.maximum(zone))) }, set: { model.setVolume(Int($0.rounded()), in: zone) })
-    }
-    private var sourceName: String {
-        guard let source = amp?.source else { return "–" }
-        if source == .followZone1 { return "Source" }
-        return model.inputs.first { $0.source == source }?.name ?? source.defaultName
+    private var level: String {
+        guard let volume = model.sharedVolume else { return model.amp.isEmpty ? "–" : "Off" }
+        if model.isAllMuted { return "Muted" }
+        return volume.lowerBound == volume.upperBound ? "\(volume.lowerBound)" : "\(volume.lowerBound)–\(volume.upperBound)"
     }
 
     var body: some View {
-        Card(spacing: 8, inset: 12) {
-            HStack(spacing: 10) {
-                // Every card reserves room for the longest zone name, so the source pickers line up.
-                ZStack(alignment: .leading) {
-                    ForEach(AmpZone.allCases, id: \.self) { Text(model.name($0)).hidden() }
-                    Text(title)
-                }
-                .font(.headline).lineLimit(1).fixedSize()
-                sourceMenu
-                Spacer(minLength: 0)
-                Text(amp.map { !$0.isOn ? "Off" : $0.isMuted ? "Muted" : "\($0.volume)" } ?? "–")
-                    .font(amp?.isOn == true && amp?.isMuted == true ? .subheadline.bold() : .title3.monospacedDigit().bold())
-                    .fixedSize()
-                    .accessibilityIdentifier("level\(zone.rawValue)")
-                Toggle("\(title) power", isOn: Binding(get: { isOn }, set: { on in Task { await model.setPower(on, in: zone) } }))
-                    .labelsHidden()
-                    .tint(.accentColor)
-                    .disabled(amp == nil || model.isBusy)
+        Card(spacing: 12) {
+            HStack {
+                Text("Volume").font(.headline)
+                Spacer()
+                Text(level).font(.title2.monospacedDigit().bold()).fixedSize().accessibilityIdentifier("level")
             }
-            HStack(spacing: 12) {
-                Button("\(title) mute", systemImage: amp?.isMuted == true ? "speaker.slash.fill" : "speaker.fill") {
-                    Task { await model.toggleMute(zone) }
+            VolumeRow(name: "", volume: model.sharedVolume?.lowerBound ?? 0, maximum: model.sharedMaximum, isMuted: model.isAllMuted,
+                      isOn: model.isAnythingOn, set: model.setSharedVolume) { Task { await model.toggleSharedMute() } }
+                .disabled(model.isBusy)
+            ZoneTile(name: model.name(.one), icon: "tv", isOn: model.isTVOn, otherSource: model.otherTVSource, isWorking: model.isTVSwitching) { _ in Task { await model.tapTV() } }
+            if model.zones.isEmpty {
+                Text("Speaker switch not connected").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                    ForEach(model.speakerButtons) { room in
+                        ZoneTile(name: model.displayName(room), icon: "hifispeaker", isOn: model.isRoomOn(room)) { on in
+                            Task { await model.setRoom(room.id, on: on) }
+                        }
+                    }
                 }
-                Button("\(title) volume down", systemImage: "minus") { model.setVolume((amp?.volume ?? 0) - 1, in: zone) }
-                Slider(value: level, in: 0...Double(model.maximum(zone))).accessibilityLabel("\(title) volume")
-                Button("\(title) volume up", systemImage: "plus") { model.setVolume((amp?.volume ?? 0) + 1, in: zone) }
+                if model.isAmpOnWithNoRooms {
+                    Text("Amp on, no rooms selected").font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            .labelStyle(CircleIcon())
-            .buttonStyle(.plain)
-            .disabled(!isOn)
-            .opacity(isOn ? 1 : 0.4)
         }
     }
+}
 
-    private var sourceMenu: some View {
+struct SourceMenu: View {
+    let title: String
+    let inputs: [AmpInput]
+    let isSelected: (AmpSource) -> Bool
+    let choose: (AmpSource) -> Void
+    var body: some View {
         Menu {
-            ForEach(model.inputs(for: zone)) { input in
-                Button { Task { await model.setSource(input.source, in: zone) } } label: {
-                    if input.source == amp?.source { Label(input.name, systemImage: "checkmark") } else { Text(input.name) }
+            ForEach(inputs) { input in
+                Button { choose(input.source) } label: {
+                    if isSelected(input.source) { Label(input.name, systemImage: "checkmark") } else { Text(input.name) }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Text(sourceName).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).lineLimit(1).minimumScaleFactor(0.7)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2)
             }
-            .font(.subheadline)
             .frame(minHeight: 32)
             .contentShape(.rect)
         }
-        .accessibilityIdentifier("source\(zone.rawValue)")
-        .disabled(!isOn || model.inputs.isEmpty)
+    }
+}
+
+/// Mute, down, slider and up. `name` goes before the spoken names, to tell zones apart.
+struct VolumeRow: View {
+    let name: String
+    let volume: Int
+    let maximum: Int
+    let isMuted: Bool
+    let isOn: Bool
+    let set: (Int) -> Void
+    let toggleMute: () -> Void
+    private func spoken(_ words: String) -> String { name.isEmpty ? words.prefix(1).uppercased() + words.dropFirst() : "\(name) \(words)" }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(spoken("mute"), systemImage: isMuted ? "speaker.slash.fill" : "speaker.fill", action: toggleMute)
+            Button(spoken("volume down"), systemImage: "minus") { set(volume - 1) }
+            Slider(value: Binding(get: { Double(min(volume, maximum)) }, set: { set(Int($0.rounded())) }), in: 0...Double(maximum))
+                .accessibilityLabel(spoken("volume"))
+            Button(spoken("volume up"), systemImage: "plus") { set(volume + 1) }
+        }
+        .labelStyle(CircleIcon())
+        .buttonStyle(.plain)
+        .disabled(!isOn)
+        .opacity(isOn ? 1 : 0.4)
     }
 }
 
@@ -291,44 +280,38 @@ struct CircleIcon: LabelStyle {
     }
 }
 
-struct SpeakerSection: View {
-    let model: AudioModel
+/// Orange when the zone is on. Grey but still marked on when it's playing something other than the music.
+struct ZoneTile: View {
+    let name: String
+    let icon: String
+    let isOn: Bool
+    var otherSource: String?
+    var isWorking = false
+    let set: (Bool) -> Void
+    private var isOrange: Bool { isOn && otherSource == nil }
+    private var status: String { !isOn ? "Off" : otherSource.map { "On · \($0)" } ?? "On" }
     var body: some View {
-        Card {
-            Text("Speakers").font(.headline)
-            if model.zones.isEmpty {
-                Text("Speaker switch not connected").font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
-                    ForEach(model.speakerButtons) { zone in SpeakerTile(model: model, zone: zone) }
-                }
-                .disabled(model.isBusy)
-            }
-        }
-    }
-}
-
-struct SpeakerTile: View {
-    let model: AudioModel
-    let zone: SpeakerZone
-    var body: some View {
-        Button { Task { await model.setSpeaker(zone.id, on: !zone.isOn) } } label: {
+        Button { set(!isOn) } label: {
             HStack(spacing: 10) {
-                Image(systemName: zone.isOn ? "hifispeaker.fill" : "hifispeaker").font(.title2)
+                Image(systemName: isOrange ? icon + ".fill" : icon).font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.displayName(zone)).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                    Text(zone.isOn ? "On" : "Off").font(.caption)
+                    Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(status).font(.caption)
+                }
+                if isWorking {
+                    Spacer()
+                    ProgressView().tint(isOrange ? Color.white : Color.accentColor)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .foregroundStyle(zone.isOn ? Color.white : Color.primary)
-            .background(zone.isOn ? Color.accentColor : Color(.tertiarySystemFill), in: .rect(cornerRadius: 16))
+            .foregroundStyle(isOrange ? Color.white : Color.primary)
+            .background(isOrange ? Color.accentColor : Color(.tertiarySystemFill), in: .rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.displayName(zone))
-        .accessibilityValue(zone.isOn ? "On" : "Off")
+        .accessibilityLabel(name)
+        .accessibilityValue(isWorking ? "\(status), switching" : status)
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -338,6 +321,7 @@ struct MusicSection: View {
     var isTyping: FocusState<Bool>.Binding
     @Binding var searchFrame: CGRect
     @Binding var matchesFrame: CGRect
+    let pauseVolumeButtons: (Bool) -> Void
     @Environment(\.openURL) private var openURL
     private var music: NowPlaying? { model.music }
     private var mode: PlayMode? { music?.mode }
@@ -345,11 +329,10 @@ struct MusicSection: View {
         switch mode?.repeats { case .all: "All"; case .one: "One"; default: "Off" }
     }
     private var isPlaying: Bool { music?.playback == .playing || music?.playback == .loading }
-    private var isHeard: Bool { model.amp.isEmpty || AmpZone.allCases.contains(where: model.playsWiiM) }
 
     var body: some View {
         VStack(spacing: 16) {
-            FindMusicBar(model: model, isTyping: isTyping)
+            FindMusicBar(model: model, isTyping: isTyping, pauseVolumeButtons: pauseVolumeButtons)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { searchFrame = $0 }
             if !model.songs.isEmpty {
                 SongResults(model: model)
@@ -395,8 +378,8 @@ struct MusicSection: View {
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
-            if !isHeard {
-                Text("To hear the WiiM, turn a zone on and set its source to CBL/SAT.")
+            if !model.isWiiMHeard {
+                Text("To hear the WiiM, turn on a room or \(model.name(.one)) and set its source to CBL/SAT on the Status tab.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if !model.presets.isEmpty {

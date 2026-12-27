@@ -30,7 +30,7 @@ public enum AmpZone: Int, CaseIterable, Sendable {
     case one = 1
     /// The speakers behind the Audioflow.
     case two = 2
-    public var defaultName: String { self == .one ? "TV Zone" : "Ceiling Zone" }
+    public var defaultName: String { self == .one ? "TV" : "Ceiling Zone" }
 }
 
 public struct ZoneState: Equatable, Sendable {
