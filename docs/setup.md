@@ -28,9 +28,22 @@ The built-in addresses are for the author's home, so you need to set your own.
 
 Give each device a fixed address in your router, so it doesn't change later.
 
+An SVS subwoofer needs no address. Open the **Details** tab near it and allow Bluetooth when asked. The app uses the first SVS subwoofer it finds.
+
 To build in your own addresses, edit `defaultAddress` in `Kit/Sources/AudioMasterKit/AudioModel.swift`.
 
 The room buttons show outputs in the order A, B, D, C to suit the author's rooms. To change that, edit `speakerButtons` in the same file.
+
+## Open the SVS app with a shortcut
+
+This is optional. The SVS app has no link that other apps can use, but Apple's Shortcuts app can open it.
+
+1. In **Shortcuts**, tap **+** and add the **Open App** action.
+2. Choose **SVS** as the app.
+3. Name the shortcut exactly **Open SVS**.
+4. In AudioMaster, turn on **Settings > SVS app > Open with a shortcut**.
+
+Shortcuts appears for a moment on the way to the SVS app.
 
 ## Turn on music search
 
@@ -48,4 +61,4 @@ Treat the key like a password. Don't put it in the code or commit it.
 
 - Your Google key is saved in the app's settings on the iPhone, not in the Keychain, and may be included in phone backups. It is sent only to Google.
 - Search words go to Google. Apple may process voice searches on its servers.
-- The app controls these devices without a password, so anyone on your Wi-Fi may be able to as well. Don't open them to the internet through your router.
+- The app controls these devices without a password, so anyone on your Wi-Fi may be able to as well. The same goes for the subwoofer and anyone within Bluetooth range. Don't open them to the internet through your router.

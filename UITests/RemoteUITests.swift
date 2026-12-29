@@ -42,7 +42,7 @@ final class RemoteUITests: XCTestCase {
         let earlier = try await commands().count
         // Opens on Music, which is the first tab, with Settings at the top left.
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
-        let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"], statusTab = app.tabBars.buttons["Status"]
+        let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"], detailsTab = app.tabBars.buttons["Details"]
         XCTAssertTrue(music.isSelected)
         XCTAssertLessThan(music.frame.midX, zonesTab.frame.midX)
         XCTAssertLessThan(app.buttons["Settings"].frame.midX, app.frame.width / 4)
@@ -102,10 +102,10 @@ final class RemoteUITests: XCTestCase {
         wait(ready, "enabled == true", 12)
         XCTAssertEqual(level.label, "41")
         // On another source it's separate, and the card controls only the rooms.
-        statusTab.tap()
-        app.buttons["statusSource1"].tap()
+        detailsTab.tap()
+        app.buttons["detailsSource1"].tap()
         app.buttons["TV Audio"].tap()
-        wait(app.buttons["statusSource1"], "label CONTAINS 'TV Audio'", 12)
+        wait(app.buttons["detailsSource1"], "label CONTAINS 'TV Audio'", 12)
         zonesTab.tap()
         wait(tv, "value == 'On · TV Audio'", 12)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'CBL/SAT'")).firstMatch.exists, "The card doesn't name sources for the volume")
@@ -129,29 +129,30 @@ final class RemoteUITests: XCTestCase {
         XCTAssertTrue((tv.value as? String)?.hasPrefix("On ·") == true, "On, but not with the music")
         XCTAssertEqual(level.label, "41", "The TV has its own volume back")
 
-        // Status: what each device reports, with controls that change one thing only.
-        statusTab.tap()
+        // Details: what each device reports, with controls that change one thing only.
+        detailsTab.tap()
         let zone2 = app.switches["Amp Zone 2 power"], outputB = app.switches["Output B"]
         XCTAssertTrue(zone2.waitForExistence(timeout: 5))
         XCTAssertEqual(app.switches["Amp Zone 1 power"].value as? String, "1")
         XCTAssertEqual(zone2.value as? String, "0")
-        XCTAssertEqual(app.staticTexts["statusVolume1"].label, "41")
-        snap("e-status")
+        XCTAssertEqual(app.staticTexts["detailsVolume1"].label, "41")
+        snap("e-details")
+        app.swipeUp() // The subwoofer's card pushes Zone 2 down.
         flip(zone2)
         wait(zone2, "value == '1'", 12)
         app.buttons["Amp Zone 2 volume up"].tap()
-        wait(app.staticTexts["statusVolume2"], "label == '43'")
-        XCTAssertEqual(app.staticTexts["statusVolume1"].label, "41", "Fine tuning one zone leaves the other")
-        app.buttons["statusSource2"].tap()
+        wait(app.staticTexts["detailsVolume2"], "label == '43'")
+        XCTAssertEqual(app.staticTexts["detailsVolume1"].label, "41", "Fine tuning one zone leaves the other")
+        app.buttons["detailsSource2"].tap()
         app.buttons["Game"].tap()
-        wait(app.buttons["statusSource2"], "label CONTAINS 'Game'")
-        snap("h-status-tuned")
+        wait(app.buttons["detailsSource2"], "label CONTAINS 'Game'")
+        snap("h-details-tuned")
         zonesTab.tap()
         XCTAssertTrue(app.staticTexts["Amp on, no rooms selected"].waitForExistence(timeout: 5))
         XCTAssertEqual(living.value as? String, "Off")
         XCTAssertEqual(level.label, "41", "No rooms, so it controls the TV")
         snap("f-no-rooms")
-        statusTab.tap()
+        detailsTab.tap()
         app.swipeUp()
         flip(outputB)
         wait(outputB, "value == '1'")
@@ -178,7 +179,7 @@ final class RemoteUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
         let music = app.tabBars.buttons["Music"], zonesTab = app.tabBars.buttons["Zones"]
-        let level = app.staticTexts["level"], title = app.staticTexts["trackTitle"], tv = app.buttons["TV"], statusTab = app.tabBars.buttons["Status"]
+        let level = app.staticTexts["level"], title = app.staticTexts["trackTitle"], tv = app.buttons["TV"], detailsTab = app.tabBars.buttons["Details"]
         XCTAssertTrue(app.buttons["Dinner"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Dinner"].isHittable, "Presets should be visible without scrolling")
         XCTAssertTrue(app.buttons["Browse in WiiM Home"].isHittable)
@@ -208,22 +209,22 @@ final class RemoteUITests: XCTestCase {
 
         // The preset turned the Living room on.
         wait(level, "label == '40'", 12)
-        // Sources are chosen on Status. Rooms can't play TV Audio or HEOS Music.
-        let source1 = app.buttons["statusSource1"], source2 = app.buttons["statusSource2"]
+        // Sources are chosen on Details. Rooms can't play TV Audio or HEOS Music.
+        let source1 = app.buttons["detailsSource1"], source2 = app.buttons["detailsSource2"]
         func choose(_ name: String, _ source: XCUIElement) {
             wait(source, "enabled == true", 12)
             source.tap()
             // Not the pickers themselves, which show the same names.
-            app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'statusSource'", name)).firstMatch.tap()
+            app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'detailsSource'", name)).firstMatch.tap()
             wait(source, "label CONTAINS '\(name)'", 12)
         }
-        statusTab.tap()
+        detailsTab.tap()
         wait(source2, "enabled == true AND label CONTAINS 'CBL/SAT'", 12)
         source2.tap()
         XCTAssertTrue(app.buttons["Blu-ray"].waitForExistence(timeout: 3))
         snap("4-room-sources")
         XCTAssertFalse(app.buttons["HEOS Music"].exists)
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'TV Audio' AND identifier != 'statusSource1'")).count, 0)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'TV Audio' AND identifier != 'detailsSource1'")).count, 0)
         app.buttons["Game"].tap()
         wait(source2, "label CONTAINS 'Game'", 12)
         zonesTab.tap()
@@ -235,7 +236,7 @@ final class RemoteUITests: XCTestCase {
         wait(ready, "enabled == true", 12)
         XCTAssertEqual(level.label, "40")
         snap("7-both")
-        statusTab.tap()
+        detailsTab.tap()
         choose("CBL/SAT", source2)
         choose("CBL/SAT", source1)
         zonesTab.tap()
@@ -247,7 +248,7 @@ final class RemoteUITests: XCTestCase {
         wait(level, "label == 'Muted'")
         app.buttons["Mute"].tap()
         wait(level, "label == '41'")
-        statusTab.tap()
+        detailsTab.tap()
         choose("HEOS Music", source1)
         zonesTab.tap()
         wait(tv, "value == 'On · HEOS Music'")
@@ -330,8 +331,115 @@ final class RemoteUITests: XCTestCase {
         let after = try await commands()
         XCTAssertEqual(after.filter { $0.hasPrefix("queue") }, ["queue TLvid2", "queue RDAMVMvid0"])
         XCTAssertEqual(after.last { $0.hasPrefix("denon Z2O") }, "denon Z2ON", "Choosing a song turns the rooms on")
-        app.tabBars.buttons["Status"].tap()
-        wait(app.buttons["statusSource2"], "label CONTAINS 'CBL/SAT'")
+        app.tabBars.buttons["Details"].tap()
+        wait(app.buttons["detailsSource2"], "label CONTAINS 'CBL/SAT'")
+    }
+
+    func testSubwoofer() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = devices + ["-pretendSub", "YES", "-pretendEmptyPreset", "3"]
+        app.launch()
+        app.tabBars.buttons["Details"].tap()
+        let level = app.staticTexts["subVolume"], movie = app.buttons["MOVIE preset"], music = app.buttons["MUSIC preset"]
+        wait(level, "label == '-16 dB'")
+        wait(music, "value == 'Selected'")
+        XCTAssertLessThan(level.frame.midY, app.buttons["detailsSource1"].frame.midY, "Above the amp")
+        XCTAssertFalse(app.buttons["CUSTOM preset"].isEnabled)
+        XCTAssertEqual(app.buttons["CUSTOM preset"].value as? String, "Empty")
+        XCTAssertTrue(app.buttons["Open SVS app"].exists)
+        snap("l-sub")
+        app.buttons["Subwoofer volume up"].tap()
+        wait(level, "label == '-15 dB'")
+        app.buttons["Subwoofer volume down"].tap()
+        wait(level, "label == '-16 dB'")
+        // The slider stops at the maximum.
+        app.sliders["Subwoofer volume"].adjust(toNormalizedSliderPosition: 1)
+        wait(level, "label == '-10 dB'")
+        wait(app.buttons["Subwoofer volume up"], "enabled == false")
+        app.buttons["Subwoofer volume down"].tap()
+        wait(level, "label == '-11 dB'")
+        movie.tap()
+        wait(movie, "value == 'Selected'")
+        wait(level, "label == '-10 dB'")
+        XCTAssertNotEqual(music.value as? String, "Selected")
+        XCTAssertFalse(app.staticTexts["subMessage"].exists)
+        snap("m-sub-movie")
+        // Holding a preset saves the volume to it, without loading it or reordering the cards.
+        app.buttons["Subwoofer volume down"].tap()
+        app.buttons["Subwoofer volume down"].tap()
+        wait(level, "label == '-12 dB'")
+        movie.press(forDuration: 1)
+        XCTAssertTrue(app.alerts["Save -12 dB to MOVIE?"].waitForExistence(timeout: 3))
+        snap("q-sub-save")
+        app.alerts.buttons["Save"].tap()
+        wait(movie, "value == 'Selected'")
+        XCTAssertFalse(app.navigationBars["Reorder Cards"].exists)
+        XCTAssertEqual(level.label, "-12 dB")
+        // Not over a preset with a different sound.
+        music.press(forDuration: 1)
+        XCTAssertTrue(app.staticTexts["subMessage"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        music.tap()
+        wait(music, "value == 'Selected'")
+        wait(level, "label == '-10 dB'")
+        movie.tap()
+        wait(movie, "value == 'Selected'")
+        wait(level, "label == '-12 dB'")
+        app.buttons["Subwoofer volume up"].tap()
+        app.buttons["Subwoofer volume up"].tap()
+        wait(level, "label == '-10 dB'")
+        XCTAssertTrue(app.descendants(matching: .any)["Subwoofer connected"].firstMatch.exists)
+        app.tabBars.buttons["Zones"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["SVS, connected"].firstMatch.waitForExistence(timeout: 5))
+        snap("r-svs-status")
+        // Music lets go of the sub, and coming back connects again.
+        app.tabBars.buttons["Music"].tap()
+        app.tabBars.buttons["Details"].tap()
+        wait(movie, "value == 'Selected'")
+        // The maximum can be changed.
+        app.buttons["Settings"].tap()
+        let maximum = app.steppers["Subwoofer: -10 dB"]
+        for _ in 0..<4 where !maximum.isHittable { app.swipeUp() }
+        maximum.buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(app.steppers["Subwoofer: -9 dB"].waitForExistence(timeout: 3))
+        snap("n-sub-maximum")
+        app.buttons["Done"].tap()
+        app.buttons["Subwoofer volume up"].tap()
+        wait(level, "label == '-9 dB'")
+
+        // Holding a control doesn't start reordering, but holding the card does.
+        let slider = app.sliders["Subwoofer volume"], reordering = app.navigationBars["Reorder Cards"]
+        let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5))
+        thumb.press(forDuration: 1.2)
+        XCTAssertFalse(reordering.waitForExistence(timeout: 1))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        XCTAssertFalse(reordering.waitForExistence(timeout: 1))
+        app.buttons["Subwoofer volume down"].press(forDuration: 1.2)
+        XCTAssertFalse(reordering.waitForExistence(timeout: 1))
+        // A slider still works after being held for a moment.
+        thumb.press(forDuration: 1.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
+        XCTAssertFalse(reordering.waitForExistence(timeout: 1))
+        let now = Int(level.label.replacingOccurrences(of: " dB", with: "")) ?? 0
+        XCTAssertLessThan(now, -20, "Dragged down after a hold")
+        let subTitle = app.staticTexts["Subwoofer"], ampTitle = app.staticTexts["Amp Zone 1: TV"]
+        subTitle.press(forDuration: 1)
+        XCTAssertTrue(app.navigationBars["Reorder Cards"].waitForExistence(timeout: 3))
+        snap("o-reorder")
+        let from = subTitle.frame, to = ampTitle.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero), handleX = app.frame.width - 44
+        origin.withOffset(CGVector(dx: handleX, dy: from.midY))
+            .press(forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: handleX, dy: to.midY + 20)), withVelocity: .slow, thenHoldForDuration: 0.7)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(level.waitForExistence(timeout: 3))
+        XCTAssertLessThan(ampTitle.frame.minY, subTitle.frame.minY)
+        // The order is remembered.
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Details"].tap()
+        XCTAssertTrue(level.waitForExistence(timeout: 5))
+        XCTAssertLessThan(ampTitle.frame.minY, subTitle.frame.minY)
+        snap("p-reordered")
     }
 
     /// Also runs late, because it changes what the pretend WiiM is doing.
@@ -428,10 +536,16 @@ final class RemoteUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Copied “Better Than Ezra & friends”. Paste it into the search in WiiM Home."].waitForExistence(timeout: 5))
         snap("c-search")
 
-        // Status says a device can't be reached instead of showing values.
-        app.tabBars.buttons["Status"].tap()
+        // Details says a device can't be reached instead of showing values.
+        app.tabBars.buttons["Details"].tap()
         XCTAssertTrue(app.staticTexts["Can't be reached on the network"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(app.switches.count, 0)
+        let signal = app.buttons["Not connected"]
+        XCTAssertTrue(signal.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["subVolume"].exists)
         snap("g-unreachable")
+        signal.tap()
+        XCTAssertTrue(app.staticTexts["Can't find the subwoofer. It may be asleep, out of Bluetooth range, or connected to the SVS app."].waitForExistence(timeout: 3))
+        app.alerts.buttons["OK"].tap()
     }
 }

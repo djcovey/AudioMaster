@@ -7,6 +7,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>AudioMaster uses Bluetooth to control your SVS subwoofer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AudioMaster controls your amplifier, speaker switch and WiiM over your home Wi-Fi.</string>
 	<key>NSMicrophoneUsageDescription</key>

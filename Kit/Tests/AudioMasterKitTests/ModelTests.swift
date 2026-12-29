@@ -73,6 +73,17 @@ actor MemoryStreamer: Streamer {
                    streamer: MemoryStreamer(log, playing), defaults: UserDefaults(suiteName: UUID().uuidString)!)
     }
 
+    @Test func detailsOrderIsRemembered() {
+        let d = UserDefaults(suiteName: "order-\(UUID().uuidString)")!
+        let m = AudioModel(defaults: d)
+        #expect(m.detailsOrder == [.subwoofer, .zone1, .zone2, .speakers])
+        m.detailsOrder = [.zone2, .speakers, .subwoofer, .zone1]
+        #expect(AudioModel(defaults: d).detailsOrder == [.zone2, .speakers, .subwoofer, .zone1])
+        // Missing, repeated and unknown cards.
+        d.set(["speakers", "bogus", "speakers"], forKey: "detailsOrder")
+        #expect(AudioModel(defaults: d).detailsOrder == [.speakers, .subwoofer, .zone1, .zone2])
+    }
+
     @Test func emptySavedAddressesUseTheStaticOnes() {
         let d = UserDefaults(suiteName: UUID().uuidString)!
         for k in DeviceKind.allCases { d.set("", forKey: "address.\(k.rawValue)") }

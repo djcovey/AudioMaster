@@ -2,7 +2,7 @@
 
 Why AudioMaster works the way it does, and what was learned from the real equipment. Read this before changing how the app talks to a device.
 
-The findings come from one home setup in December 2026: a Denon AVR-X2700H, an Audioflow 3S-4Z and a WiiM Pro Plus on firmware 4.8.833841. Other models or firmware may behave differently.
+The findings come from one home setup in December 2026: a Denon AVR-X2700H, an Audioflow 3S-4Z a WiiM Pro Plus on firmware 4.8.833841, and an SVS SB-2000 Pro. Other models or firmware may behave differently.
 
 - [Overall design](#overall-design)
 - [Amplifier](#amplifier)
@@ -10,12 +10,13 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 - [Speaker switch](#speaker-switch)
 - [WiiM](#wiim)
 - [Playing a searched song](#playing-a-searched-song)
+- [Subwoofer](#subwoofer)
 - [Screens](#screens)
 - [What hasn't been tested](#what-hasnt-been-tested)
 
 ## Overall design
 
-**Native app, straight to the devices.** All three devices accept commands over the local network, so there is no server to run or account to create.
+**Native app, straight to the devices.** The amplifier, speaker switch and WiiM accept commands over the local network, and the subwoofer over Bluetooth, so there is no server to run or account to create.
 
 **Device code is separate from the screens.** `Kit` can be tested on a Mac without a phone or simulator.
 
@@ -68,11 +69,11 @@ The findings come from one home setup in December 2026: a Denon AVR-X2700H, an A
 
 **One volume covers both amp zones when they play the same source.** On different sources, people are listening to different things, so the volume controls only the zone with the WiiM, or the rooms if neither has it. A zone that joins the same source takes the volume and mute of the one already playing. The shared limit is the lower of the two maximums. If the zones were set apart, the shared control starts from the quieter one, so nothing jumps up.
 
-**Sources are chosen only on the Status tab.** Play sets the rooms to the WiiM and the TV joins them with a tap, so the main card rarely needs a source. A picker there was removed because it named the TV's source even when only rooms were selected.
+**Sources are chosen only on the Details tab.** Play sets the rooms to the WiiM and the TV joins them with a tap, so the main card rarely needs a source. A picker there was removed because it named the TV's source even when only rooms were selected.
 
 **The last place off pauses the music**, because nobody can hear it.
 
-**The Status tab skips all of this.** It shows what each device reports and changes one thing at a time.
+**The Details tab skips all of this.** It shows what each device reports and changes one thing at a time.
 
 ## Speaker switch
 
@@ -121,12 +122,33 @@ This took the most experimenting. The WiiM has an undocumented queue service (`P
 
 **Search doesn't play the first match.** An early version did. Listing the matches first avoids playing the wrong version and leaves the current music alone.
 
+## Subwoofer
+
+**It's controlled over Bluetooth.** SVS doesn't publish how. The messages come from [pySVS](https://github.com/logon84/pySVS), which was written for the SB-1000 Pro. Reading an SB-2000 Pro showed the same layout.
+
+**The app connects only while Zones or Details is open**, because the subwoofer accepts one connection at a time and the SVS app needs it too. Zones is included so its status mark is real. Its Bluetooth can also turn off while it sleeps.
+
+**It isn't checked every few seconds.** Others report that each check lights its front panel. It reports some changes by itself.
+
+**An empty preset is never loaded.** [Another owner found](https://github.com/dangerouslaser/svs-subwoofer-ha/issues/36) that this wiped the settings and put the volume almost at its maximum.
+
+**The active preset is worked out, not reported.** The app compares the current sound with each preset and ignores the volume, because turning the volume up or down doesn't make it a different preset. The factory settings can't be read, so they're recognised only after they've been loaded once from the app.
+
+**Saving changes only a preset's volume.** The subwoofer's save command stores all of its current settings. The app allows it only when the rest already matches that preset, so it can't copy one preset's EQ into another.
+
+**The SVS app can't be opened directly.** Version 1.3.106 registers no link of its own. It lists `svsound.com` links, but SVS's website doesn't have them set up. WiiM Home can be opened because it registers `wiimhome://`.
+
+**Loading a preset also loads its volume**, because that's how the subwoofer does it.
+
+An SB-2000 Pro whose presets had never been saved over held presets named MOVIE, MUSIC and CUSTOM, all at -10 dB. MOVIE and CUSTOM were identical, and MUSIC had two EQ bands on.
+
 ## Screens
 
 - **Music has its own tab**, which keeps the zone controls on one screen.
 - **The TV button is orange only when it plays the WiiM.** On any other source it stays grey but says it's on, because orange means the music is playing there. Tapping it while rooms are playing makes the TV join them. It used to turn the TV off, which was a surprise. Tapping again restores its earlier source, volume and power, so joining the music never loses the TV's settings. If the TV was switched off or changed outside the app in between, nothing is restored.
 - **The volume buttons are read indirectly.** iOS has no official way for a remote app to use them. The app watches the phone's own volume, treats a small change as a press, then puts it back using a hidden system volume control (`VolumeButtons`). It can't work from the lock screen or in the background, and an iOS update could break it. It pauses during voice search, which needs the phone's audio.
 - **The Zones tab is one card**, so there is nothing to reorder and no need to know which amp zone a room is on.
+- **The Details cards can be reordered** by holding one, because which card matters most is a personal choice. Holding opens a list instead of dragging the cards themselves, because the cards are tall and full of controls.
 - **The app opens on Music**, including when you come back to it, because starting music is the usual first step.
 - **Matches close on an outside tap**, and that tap still works the button underneath.
 - **The seek bar sends one command on release**, not a stream of them while dragging.
@@ -139,12 +161,13 @@ The author has since used the TV button and the iPhone's volume buttons with the
 
 These have automated tests only against pretend devices:
 
-- Zone 1's controls on the Status tab
+- Zone 1's controls on the Details tab
 - presets, shuffle and repeat
 - seeking
 - Play turning rooms on and setting their source
 - pausing the music with the last switch off
-- the other controls on the Status tab
+- the amplifier and speaker controls on the Details tab
+- changing the subwoofer's volume and preset, and saving to a preset (reading them was tested on a real SB-2000 Pro)
 
 Voice search can't be tested in the simulator, so it needs checking on an iPhone. The same goes for the volume buttons after any change to them.
 

@@ -2,11 +2,13 @@ import AudioMasterKit
 import SwiftUI
 
 struct RemoteView: View {
-    private enum Page { case music, zones, status }
+    private enum Page { case music, zones, details }
     @Bindable var model: AudioModel
+    let sub: Subwoofer
     @Environment(\.scenePhase) private var phase
     @State private var selected = Page.music
     @State private var showsSettings = false
+    @State private var isReordering = false
     @State private var matchesFrame = CGRect.zero
     @State private var searchFrame = CGRect.zero
     @FocusState private var isTyping: Bool
@@ -35,16 +37,20 @@ struct RemoteView: View {
             Tab("Zones", systemImage: "hifispeaker.2.fill", value: Page.zones) {
                 page("AudioMaster") {
                     banner
-                    StatusRow(model: model)
+                    StatusRow(model: model, sub: sub)
                     ZonesCard(model: model)
                 }
             }
-            Tab("Status", systemImage: "list.bullet.rectangle", value: Page.status) {
-                page("Status") {
-                    banner
-                    StatusSection(model: model)
+            Tab("Details", systemImage: "list.bullet.rectangle", value: Page.details) {
+                if isReordering {
+                    ReorderView(model: model) { withAnimation { isReordering = false } }
+                } else {
+                    page("Details") {
+                        banner
+                        DetailsSection(model: model, sub: sub) { withAnimation { isReordering = true } }
+                    }
+                    .task { if !model.isBusy { await model.refresh() } }
                 }
-                .task { if !model.isBusy { await model.refresh() } }
             }
         }
         .background(alignment: .topLeading) { SystemVolume(buttons: volumeButtons).frame(width: 1, height: 1) }
@@ -66,7 +72,15 @@ struct RemoteView: View {
             try? await Task.sleep(for: .seconds(1.5))
             if !Task.isCancelled { withAnimation { pressedVolume = nil } }
         }
-        .sheet(isPresented: $showsSettings) { SettingsView(model: model) }
+        // The sub accepts one connection at a time, so it's only held while its card or status is showing.
+        .onChange(of: selected != .music && phase != .background, initial: true) { _, isShowing in
+            if isShowing { sub.open() } else {
+                sub.close()
+            }
+        }
+        .onChange(of: selected) { isReordering = false }
+        .sensoryFeedback(.impact, trigger: isReordering)
+        .sheet(isPresented: $showsSettings) { SettingsView(model: model, sub: sub) }
         .task(id: phase) {
             guard phase == .active else {
                 if phase == .background {
@@ -95,7 +109,10 @@ struct RemoteView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Settings", systemImage: "gearshape") { showsSettings = true } }
                 }
-                .refreshable { await model.refresh() }
+                .refreshable {
+                    await model.refresh()
+                    await sub.refresh()
+                }
         }
     }
 }
@@ -131,6 +148,7 @@ struct MessageBanner: View {
 /// Whether each device can be reached.
 struct StatusRow: View {
     let model: AudioModel
+    let sub: Subwoofer
     var body: some View {
         HStack {
             if model.isSearching {
@@ -139,8 +157,10 @@ struct StatusRow: View {
             } else {
                 ForEach(DeviceKind.allCases, id: \.self) { kind in
                     StatusDot(name: kind.label, health: model.health[kind] ?? .unknown)
-                    if kind != DeviceKind.allCases.last { Spacer() }
+                    Spacer()
                 }
+                // Grey when it can't be reached, because it's often just asleep.
+                StatusDot(name: "SVS", health: sub.health, problemLook: ("circle.dotted", .secondary))
             }
         }
         .frame(maxWidth: .infinity, minHeight: 24)
@@ -151,11 +171,12 @@ struct StatusRow: View {
 struct StatusDot: View {
     let name: String
     let health: DeviceHealth
+    var problemLook: (icon: String, color: Color) = ("exclamationmark.circle.fill", .red)
     private var look: (icon: String, color: Color, words: String) {
         switch health {
         case .unknown: ("circle.dotted", .secondary, "checking")
         case .ok: ("checkmark.circle.fill", .green, "connected")
-        case .problem(let why): ("exclamationmark.circle.fill", .red, why)
+        case .problem(let why): (problemLook.icon, problemLook.color, why)
         }
     }
     var body: some View {
@@ -255,6 +276,7 @@ struct VolumeRow: View {
             Button(spoken("mute"), systemImage: isMuted ? "speaker.slash.fill" : "speaker.fill", action: toggleMute)
             Button(spoken("volume down"), systemImage: "minus") { set(volume - 1) }
             Slider(value: Binding(get: { Double(min(volume, maximum)) }, set: { set(Int($0.rounded())) }), in: 0...Double(maximum))
+                .gesture(SliderTouch())
                 .accessibilityLabel(spoken("volume"))
             Button(spoken("volume up"), systemImage: "plus") { set(volume + 1) }
         }
@@ -262,6 +284,26 @@ struct VolumeRow: View {
         .buttonStyle(.plain)
         .disabled(!isOn)
         .opacity(isOn ? 1 : 0.4)
+    }
+}
+
+/// Notes when a slider is being touched, without affecting it. Holding one would otherwise also count as holding the card behind it, which starts reordering.
+struct SliderTouch: UIGestureRecognizerRepresentable {
+    @MainActor static var isActive = false
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let touch = UILongPressGestureRecognizer()
+        touch.minimumPressDuration = 0
+        touch.cancelsTouchesInView = false
+        touch.delegate = context.coordinator
+        return touch
+    }
+    func handleUIGestureRecognizerAction(_ touch: UILongPressGestureRecognizer, context: Context) {
+        Self.isActive = touch.state == .began || touch.state == .changed
     }
 }
 
@@ -379,7 +421,7 @@ struct MusicSection: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             if !model.isWiiMHeard {
-                Text("To hear the WiiM, turn on a room or \(model.name(.one)) and set its source to CBL/SAT on the Status tab.")
+                Text("To hear the WiiM, turn on a room or \(model.name(.one)) and set its source to CBL/SAT on the Details tab.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if !model.presets.isEmpty {

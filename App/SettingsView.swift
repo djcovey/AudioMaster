@@ -3,7 +3,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var model: AudioModel
+    @Bindable var sub: Subwoofer
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("svsShortcut") private var usesShortcut = false
 
     var body: some View {
         NavigationStack {
@@ -36,13 +38,19 @@ struct SettingsView: View {
                     ForEach(AmpZone.allCases, id: \.self) { zone in
                         Stepper("\(model.name(zone)): \(model.maximum(zone))", value: maximum(zone), in: 10...98)
                     }
-                } header: { Text("Maximum volume") } footer: { Text("The app never sets a zone louder than this.") }
+                    Stepper("Subwoofer: \(sub.maximum) dB", value: $sub.maximum, in: -40...0)
+                } header: { Text("Maximum volume") } footer: { Text("The app never sets anything louder than this. For the subwoofer, 0 dB is the loudest.") }
                 Section {
                     TextField("Paste your Google key", text: $model.searchKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: { Text("Music search") } footer: {
                     Text("Lets the Music tab find songs on YouTube and play them on the WiiM. Without a key, search opens WiiM Home instead.")
+                }
+                Section {
+                    Toggle("Open with a shortcut", isOn: $usesShortcut)
+                } header: { Text("SVS app") } footer: {
+                    Text("Other apps can't open the SVS app directly. To skip its App Store page, make a shortcut named Open SVS in Apple's Shortcuts app with the Open App action, then turn this on.")
                 }
                 Section("Zone names") {
                     ForEach(AmpZone.allCases, id: \.self) { zone in

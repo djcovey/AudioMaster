@@ -8,13 +8,14 @@
   <img src="docs/images/dark.png" width="250" alt="Zones tab in dark mode">
 </p>
 
-AudioMaster replaces three separate apps with one. It talks straight to the equipment over home Wi-Fi, with no account or server of its own.
+AudioMaster replaces several separate apps with one. It talks straight to the equipment over home Wi-Fi, and to the subwoofer over Bluetooth, with no account or server of its own.
 
 | Device | What you can control |
 | --- | --- |
 | **Denon AVR-X2700H** amplifier | Power, source, volume and mute, for the TV and the ceiling speakers |
 | **Audioflow 3S-4Z** speaker switch | Each of four rooms, on or off |
 | **WiiM Pro Plus** streamer | Play, pause, skip, seek, shuffle, repeat, presets and song search |
+| **SVS SB-2000 Pro** subwoofer | Volume and presets |
 
 The TV and four rooms appear as five switches with one volume. The app works out what to change on the amplifier and speaker switch.
 
@@ -29,9 +30,11 @@ These are the only models it has been used with.
 
 ## Good to know
 
-- It works only while the iPhone is on the same network as the equipment.
+- It works only while the iPhone is on the same network as the equipment. The subwoofer needs to be within Bluetooth range instead.
+- SVS doesn't publish how its subwoofers are controlled, so a firmware update could break that part.
 - Playing a searched song uses an undocumented WiiM feature, so a WiiM or YouTube update could break it.
-- This is a personal project. It isn't made or endorsed by Denon, Audioflow, WiiM or Google.
+- This is a personal project. It isn't made or endorsed by Denon, Audioflow, WiiM, SVS or Google.
+- The subwoofer's messages were worked out by the [pySVS](https://github.com/logon84/pySVS) project.
 
 The music and artwork in the screenshots are made up.
 

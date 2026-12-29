@@ -21,6 +21,12 @@ public enum DeviceHealth: Equatable, Sendable {
     case problem(String)
 }
 
+/// The cards on the Details tab, in their starting order.
+public enum DetailsCard: String, CaseIterable, Identifiable, Sendable {
+    case subwoofer, zone1, zone2, speakers
+    public var id: String { rawValue }
+}
+
 /// Everything the screen shows and does.
 @MainActor @Observable
 public final class AudioModel {
@@ -57,6 +63,16 @@ public final class AudioModel {
         return custom.isEmpty || (zone == .one && custom == "TV Zone") ? zone.defaultName : custom
     }
 
+    public var detailsOrder: [DetailsCard] { didSet { defaults.set(detailsOrder.map(\.rawValue), forKey: "detailsOrder") } }
+    /// Keeps every card on screen even if the saved order is missing some.
+    private static func loadOrder(_ d: UserDefaults) -> [DetailsCard] {
+        var order: [DetailsCard] = []
+        for card in (d.stringArray(forKey: "detailsOrder") ?? []).compactMap(DetailsCard.init) + DetailsCard.allCases where !order.contains(card) {
+            order.append(card)
+        }
+        return order
+    }
+
     /// The loudest the app will set each zone.
     public var maxVolume: [AmpZone: Int] {
         didSet { for (zone, value) in maxVolume { defaults.set(value, forKey: Self.maxKey(zone)) } }
@@ -89,6 +105,7 @@ public final class AudioModel {
         fixedFinder = nil
         searchKey = defaults.string(forKey: "youtubeKey") ?? ""
         addresses = Self.loadAddresses(defaults)
+        detailsOrder = Self.loadOrder(defaults)
         zoneNames = defaults.dictionary(forKey: "zoneNames") as? [String: String] ?? [:]
         ampZoneNames = AmpZone.allCases.reduce(into: [:]) { $0[$1] = defaults.string(forKey: Self.nameKey($1)) }
         maxVolume = Self.defaultMax.reduce(into: [:]) { $0[$1.key] = defaults.object(forKey: Self.maxKey($1.key)) as? Int ?? $1.value }
@@ -101,6 +118,7 @@ public final class AudioModel {
         fixedFinder = finder
         searchKey = ""
         addresses = [:]
+        detailsOrder = DetailsCard.allCases
         zoneNames = [:]
         ampZoneNames = [:]
         maxVolume = Self.defaultMax
@@ -276,7 +294,7 @@ public final class AudioModel {
         message = "\(kind.label): \(error.localizedDescription)"
     }
 
-    /// Switches one amp zone and nothing else, for the Status tab. The Zones tab uses `setTV` and `setRoom`.
+    /// Switches one amp zone and nothing else, for the Details tab. The Zones tab uses `setTV` and `setRoom`.
     public func setPower(_ on: Bool, in zone: AmpZone) async {
         guard !isBusy else { return }
         message = nil
@@ -573,7 +591,7 @@ public final class AudioModel {
         return !hasRooms || (playsWiiM(.one) && !playsWiiM(.two)) ? [.one] : [.two]
     }
 
-    /// The two ends differ only if zones playing the same source were set apart on the Status tab or outside the app.
+    /// The two ends differ only if zones playing the same source were set apart on the Details tab or outside the app.
     public var sharedVolume: ClosedRange<Int>? {
         let levels = volumeZones.compactMap { amp[$0]?.volume }
         guard let low = levels.min(), let high = levels.max() else { return nil }

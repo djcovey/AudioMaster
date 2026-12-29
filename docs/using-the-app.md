@@ -1,11 +1,11 @@
 # Using the app
 
-AudioMaster has three tabs: **Music** for the WiiM, **Zones** for the TV and rooms, and **Status** for checking the equipment. It always opens on Music.
+AudioMaster has three tabs: **Music** for the WiiM, **Zones** for the TV and rooms, and **Details** for the subwoofer and for checking the equipment. It always opens on Music.
 
 - [Music](#music)
 - [Finding a song](#finding-a-song)
 - [Zones](#zones)
-- [Status](#status)
+- [Details](#details)
 - [Settings](#settings)
 - [If something isn't working](#if-something-isnt-working)
 
@@ -48,7 +48,7 @@ Search needs a [free Google key](setup.md#turn-on-music-search). Without one, th
 
 <img src="images/zones.png" width="280" align="right" alt="Zones tab">
 
-**The three status marks** show whether the app can reach each device. Green means connected.
+**The four status marks** show whether the app can reach each device. Green means connected and red means there's a problem. SVS is the subwoofer, and turns grey instead of red when it can't be reached, because it's often just asleep.
 
 **The five switches** are the TV and four rooms. Orange means on. If the TV is on but playing something other than the WiiM, its button is grey and says what, such as **On · TV Audio**.
 
@@ -68,21 +68,53 @@ Rooms turned off within a minute of each other count as used together, so Play b
 
 <br clear="right">
 
-## Status
+## Details
 
-<img src="images/status.png" width="280" align="right" alt="Status tab">
+<img src="images/details.png" width="280" align="right" alt="Details tab with the subwoofer at the top">
+
+### Subwoofer
+
+- **Volume** goes from -60 dB up to the maximum in Settings, which starts at -10 dB. The iPhone's volume buttons don't change it.
+- **Presets** are the three saved on the subwoofer, plus **Default**, the factory settings. Each has its own volume, so **choosing one can make the subwoofer louder or quieter**. If a preset is louder than your maximum, the app turns the volume down to it straight afterwards.
+- **The orange preset** is the one that matches the current sound, whatever the volume. The subwoofer doesn't say which one was loaded. If several are identical, the last one chosen in this app is shown, or none.
+- **A faded preset** has nothing saved in it, so it can't be chosen.
+- **Open SVS app** is for everything else, including [changing a preset](#changing-a-preset). It opens the App Store page, where you tap **Open**, because other apps can't open the SVS app directly. To skip that page, set up [a shortcut](setup.md#open-the-svs-app-with-a-shortcut).
+
+If the current settings aren't in any preset the app knows, it asks before replacing them.
+
+The subwoofer accepts **one connection at a time**. AudioMaster connects while Zones or Details is open, and lets go on Music or when you leave the app. The small mark beside the card's title is green when connected. If it says **Not connected**, tap it to see why. Then close the SVS app, move closer, or play something to wake the subwoofer.
+
+#### Changing a preset
+
+**To change only its volume,** tap the preset, set the volume, then press and hold the preset and tap **Save**. If the current sound is different from that preset, the app won't save, because the subwoofer would store the other settings too.
+
+**To change anything else,** use the SVS app. A preset holds the volume, low pass filter, three EQ bands, room gain, phase and polarity. The display and standby settings aren't switched with it.
+
+1. In the SVS app, set the sound the way you want it.
+2. Tap the up arrow at the bottom and choose to save to a preset.
+3. Pick Movie, Music or Custom, and confirm. This replaces what was in it.
+
+These steps come from [another owner's post](https://www.avforums.com/threads/svs-app.2284250/post-30153994), so the wording in the app may differ. AudioMaster shows the change the next time you open Details.
+
+### Amplifier and speakers
 
 This shows what the amplifier and speaker switch report themselves, for fine tuning or if something gets out of step. Amp Zone 1 is the TV and Amp Zone 2 is all the rooms.
 
 **Sources** are chosen here. The app expects the WiiM on the amplifier's **CBL/SAT** input. All four rooms share one source, because they share one amplifier zone. TV Audio isn't offered for the rooms, because the amplifier ignored it there.
 
-Each control here changes **only that one thing**, so you can set a different source or volume for the TV and the rooms. The Zones tab then shows both volumes, such as **40–48**, if they're on the same source. Changing the volume there makes them the same again. A room can be heard when its speaker output and Amp Zone 2 are both on.
+Each amplifier and speaker control here changes **only that one thing**, so you can set a different source or volume for the TV and the rooms. The Zones tab then shows both volumes, such as **40–48**, if they're on the same source. Changing the volume there makes them the same again. A room can be heard when its speaker output and Amp Zone 2 are both on.
 
 If a device can't be reached, this tab says so instead of showing old values. Pull down to check again.
 
 If the amplifier is on with every room off, the Zones tab says **Amp on, no rooms selected**. Turn on a room there, or turn off Amp Zone 2 here.
 
 <br clear="right">
+
+### Changing the order of the cards
+
+1. Press and hold any card, away from its controls.
+2. Drag the handles into the order you want.
+3. Tap **Done**.
 
 ## Settings
 
@@ -91,8 +123,9 @@ If the amplifier is on with every room off, the Zones tab says **Amp on, no room
 Tap the gear at the top left.
 
 - **Devices:** each device's network address. **Find devices** searches your network if one has changed.
-- **Maximum volume:** the loudest the app will set each zone. The amplifier's own remote can still go louder.
+- **Maximum volume:** the loudest the app will set each zone and the subwoofer. The amplifier's remote and the SVS app can still go louder.
 - **Music search:** your Google key.
+- **SVS app:** open it with a shortcut instead of its App Store page.
 - **Zone names** and **Speaker names:** call them whatever you like. Clear a box to go back to the original name.
 
 <br clear="right">
@@ -103,6 +136,7 @@ Tap the gear at the top left.
 | --- | --- |
 | No device can be reached | Check that the iPhone is on your home Wi-Fi and any VPN is off. Then open the iPhone's **Settings > Privacy & Security > Local Network** and check that AudioMaster is on. |
 | One device can't be reached | Check that it has power, then use **Find devices**. |
+| The subwoofer can't be found | Play something to wake it, move closer and close the SVS app on every phone. Check that Bluetooth is on, and that AudioMaster is allowed in the iPhone's **Settings > Privacy & Security > Bluetooth**. |
 | The Denon can't be reached in standby | Set the amplifier's **Network Control** setting to **Always On**. |
 | "The WiiM couldn't play…" | Try another match. Check that YouTube Music is signed in on the WiiM. |
 | "You've used today's free YouTube searches" | They reset overnight. |
